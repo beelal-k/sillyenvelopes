@@ -62,6 +62,7 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
+@layer components {
 /* Chunky sticker-style button */
 .btn-sticker {
   display: inline-flex;
@@ -159,6 +160,8 @@ input[type="range"].wiggly::-moz-range-thumb {
   border-radius: 999px;
   background: var(--color-butter);
   border: 2.5px solid var(--color-ink);
+}
+
 }
 
 @media (prefers-reduced-motion: reduce) {

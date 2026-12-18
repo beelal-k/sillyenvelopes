@@ -160,7 +160,11 @@ export function Scene(props: SceneProps) {
         release();
         return;
       }
-      if (moved < TAP_MAX_MOVE_PX && dt < TAP_MAX_MS) onTap(pick(e));
+      if (moved < TAP_MAX_MOVE_PX && dt < TAP_MAX_MS) {
+        const target = pick(e);
+        if (process.env.NODE_ENV !== "production") console.debug("[tap]", target);
+        onTap(target);
+      }
     };
     const onCancel = (e: PointerEvent) => {
       if (!down || e.pointerId !== down.id) return;
@@ -268,10 +272,12 @@ export function Scene(props: SceneProps) {
     const cam = camera as THREE.PerspectiveCamera;
     const aspect = size.width / Math.max(1, size.height);
     const tanH = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
-    const dist = Math.max(anim.frameH / 2 / tanH, anim.frameW / 2 / tanH / aspect);
+    const dist = Math.max((anim.frameH * 1.07) / 2 / tanH, anim.frameW / 2 / tanH / aspect);
     const kc = 1 - Math.exp(-dt * 5);
     cam.position.x += (0 - cam.position.x) * kc;
-    cam.position.y += (anim.frameY - cam.position.y) * kc;
+    // aim a touch low so content sits above the bottom action bar
+    const camY = anim.frameY - anim.frameH * 0.07;
+    cam.position.y += (camY - cam.position.y) * kc;
     cam.position.z += (dist + 0.6 - cam.position.z) * kc;
     cam.lookAt(0, cam.position.y, 0);
   });

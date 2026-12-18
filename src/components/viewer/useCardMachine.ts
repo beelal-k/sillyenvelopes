@@ -48,8 +48,8 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
     const H = spec.height;
     const c = pm.card;
     return {
-      sealed: { frameW: W * 1.32, frameH: H * 1.55, frameY: 0 },
-      open: { frameW: W * 1.32, frameH: (H + pm.tipH) * 1.3, frameY: pm.tipH / 2 },
+      sealed: { frameW: W * 1.14, frameH: H * 1.62, frameY: 0 },
+      open: { frameW: W * 1.16, frameH: (H + pm.tipH) * 1.3, frameY: pm.tipH / 2 },
       cardClosed: { frameW: c.width * 1.42, frameH: c.height * 1.5, frameY: 0.2 },
       cardOpen: { frameW: c.width * 2 * 1.14, frameH: c.height * 1.5, frameY: 0.2 },
     };
@@ -189,7 +189,7 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
         peelStamp();
         return;
       }
-      if (s === "SEALED" && (target === "envelope" || target === "stamp")) openEnvelope();
+      if (s === "SEALED") openEnvelope(); // the pocketed card sits inside the envelope, so any hit opens
       else if (s === "FLAP_OPEN" && (target === "card" || target === "envelope")) takeOutCard();
       else if ((s === "CARD_CLOSED" || s === "CARD_OPEN") && target === "card") toggleCard();
       else if (target === "envelope") boop();
