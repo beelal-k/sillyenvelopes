@@ -34,6 +34,13 @@ export interface Anim {
   stampCurl: number;
   stampLift: number;
   stampGone: boolean;
+  // wax seal
+  /** 0 whole → 1 broken in two */
+  sealCrack: number;
+  /** 0..1 tension while it's being pulled (wobble) */
+  sealStrain: number;
+  /** 0..1 life of the flying wax crumbs */
+  sealCrumbs: number;
   /** framing (world units the camera must fit) */
   frameW: number;
   frameH: number;
@@ -61,6 +68,9 @@ export function createAnim(): Anim {
     stampCurl: 0,
     stampLift: 0,
     stampGone: false,
+    sealCrack: 0,
+    sealStrain: 0,
+    sealCrumbs: 0,
     frameW: 9,
     frameH: 8,
     frameY: 0,

@@ -1,4 +1,5 @@
 import type { EnvelopeStyleId, Surface } from "@/lib/templates";
+import type { SealConfig } from "@/lib/seal";
 
 /** Everything the viewer needs to render a card. */
 export interface ViewerCard {
@@ -12,4 +13,6 @@ export interface ViewerCard {
   audioVolume?: number;
   /** when true, ignore tier logic (e.g. local template previews) */
   fixedTier?: boolean;
+  /** wax seal on the flap; null/undefined = no seal */
+  seal?: SealConfig | null;
 }

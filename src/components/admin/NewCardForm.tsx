@@ -14,6 +14,8 @@ import {
 } from "@/lib/templates";
 import { DEFAULT_BG } from "@/lib/config";
 import { StylePicker } from "./StylePicker";
+import { SealPicker } from "./SealPicker";
+import { DEFAULT_SEAL, type SealConfig } from "@/lib/seal";
 import { UploadSlot, type SlotState } from "./UploadSlot";
 import { getEncoder } from "./encoder";
 import { putWithRetry, runLimited } from "./upload";
@@ -46,6 +48,8 @@ export function NewCardForm() {
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });
   const [preview, setPreview] = useState<ViewerCard | null>(null);
   const [copied, setCopied] = useState(false);
+  const [seal, setSeal] = useState<SealConfig | null>(DEFAULT_SEAL);
+  const [sealDraft, setSealDraft] = useState<SealConfig>(DEFAULT_SEAL);
   const tokens = useRef<Record<string, number>>({});
   const styleRef = useRef(style);
   const confetti = useRef<ConfettiHandle>(null);
@@ -176,7 +180,7 @@ export function NewCardForm() {
       const res = await fetch("/api/admin/cards", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title, envelopeStyle: style, files, audio: audio ? { contentType: audio.type, bytes: audio.file.size } : undefined, audioVolume: volume }),
+        body: JSON.stringify({ title, envelopeStyle: style, files, audio: audio ? { contentType: audio.type, bytes: audio.file.size } : undefined, audioVolume: volume, seal }),
       });
       const created = await res.json();
       if (!res.ok) throw new Error(created.error ?? "Couldn't create the card");
@@ -328,7 +332,19 @@ export function NewCardForm() {
         </div>
       </Section>
 
-      <Section n={4} title="Add a little music" hint="optional · mp3 or m4a, up to 15 MB">
+      <Section n={4} title="Seal it" hint="optional · a wax seal that cracks open">
+        <SealPicker
+          value={seal}
+          draft={sealDraft}
+          disabled={busy}
+          onChange={(v, d) => {
+            setSeal(v);
+            setSealDraft(d);
+          }}
+        />
+      </Section>
+
+      <Section n={5} title="Add a little music" hint="optional · mp3 or m4a, up to 15 MB">
         <div className="card-paper flex max-w-xl flex-col gap-3 p-4">
           {audio ? (
             <>
@@ -379,15 +395,19 @@ export function NewCardForm() {
         </div>
       </Section>
 
-      <Section n={5} title="Peek & post" hint="look at it in 3D before you send it">
+      <Section n={6} title="Peek & post" hint="look at it in 3D before you send it">
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className="btn-sticker lilac" disabled={!previewCard || busy} onClick={() => setPreview(previewCard)}>
+          <button type="button" className="btn-sticker lilac" disabled={!previewCard || busy} onClick={() => setPreview(previewCard && { ...previewCard, seal })}>
             👀 Preview in 3D
           </button>
           <button type="button" className="btn-sticker tomato" disabled={!allReady || busy} onClick={submit}>
             {busy ? "Posting…" : "Create card ✉️"}
           </button>
-          {!allReady && <span className="font-hand text-xl text-ink-soft">{processing ? "still squishing pixels…" : `${SURFACES.length - readyCount} more to go!`}</span>}
+          {!allReady && <span className="font-hand text-xl text-ink-soft">{processing
+                ? "still squishing pixels…"
+                : SURFACES.length - readyCount === 1
+                  ? "add 1 more picture in step 3 to unlock these ✨"
+                  : `add ${SURFACES.length - readyCount} more pictures in step 3 to unlock these ✨`}</span>}
         </div>
         {phase.kind === "failed" && (
           <p role="alert" className="mt-3 max-w-xl rounded-xl border-2 border-tomato bg-tomato/10 px-3 py-2 text-sm font-semibold">

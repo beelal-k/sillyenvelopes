@@ -18,11 +18,19 @@ interface Options {
   onOpenGesture?: () => void;
   onCardOpened?: () => void;
   onStampPeeled?: () => void;
+  /** the card has a wax seal on the flap */
+  hasSeal?: boolean;
+  onSealCracked?: () => void;
 }
+
+/** Fraction of the viewport height you pull up before the wax gives way. */
+const SEAL_BREAK = 0.14;
+/** Further pull (fraction of viewport height) that swings the flap fully open. */
+const SEAL_SWING = 0.32;
 
 const SEALED_TILT = { yaw: -0.35, pitch: -0.12 };
 
-export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCardOpened, onStampPeeled }: Options) {
+export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCardOpened, onStampPeeled, hasSeal = false, onSealCracked }: Options) {
   const [state, setStateRaw] = useState<CardState>("SEALED");
   const stateRef = useRef<CardState>("SEALED");
   const activeRef = useRef<Active | null>("envelope");
@@ -76,6 +84,20 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
   };
 
   // ---- transitions ---------------------------------------------------------
+  /** snap the wax in two (and fling a few crumbs) at timeline position `at` */
+  const crack = (tl: gsap.core.Timeline, at: number | string) => {
+    tl.to(anim, { sealCrack: 1, sealStrain: 0, duration: D(0.32), ease: "back.out(2.2)" }, at);
+    tl.fromTo(anim, { sealCrumbs: 0.001 }, { sealCrumbs: 1, duration: 0.9, ease: "none", immediateRender: false }, "<");
+    tl.call(() => sealCracked(), undefined, "<");
+  };
+
+  const sealCracked = () => {
+    try {
+      navigator.vibrate?.(18);
+    } catch {}
+    onSealCracked?.();
+  };
+
   const openEnvelope = useCallback(() => {
     if (stateRef.current !== "SEALED" || !begin()) return;
     setState("OPENING");
@@ -85,10 +107,81 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
     tl.to(anim, { squish: 1, duration: 0.08, ease: "power1.out" }, 0).to(anim, { squish: 0, duration: 0.5, ease: "elastic.out(1, 0.4)" }, 0.08);
     toBack(tl, 0.05);
     tl.to(anim, { bob: 0, duration: D(0.6) }, 0);
-    tl.to(anim, { flap: 1, duration: D(DURATIONS.flapOpen), ease: "back.out(1.15)" }, reducedMotion ? 0.05 : ">-0.1");
+    let flapAt: number | string = reducedMotion ? 0.05 : ">-0.1";
+    if (hasSeal && anim.sealCrack < 1) {
+      // a little strain, then the wax gives
+      const t = reducedMotion ? 0.05 : 0.05 + D(DURATIONS.autoRotate) * 0.85;
+      if (!reducedMotion) tl.to(anim, { sealStrain: 1, duration: 0.28, ease: "power1.in" }, t);
+      const tc = reducedMotion ? t : t + 0.28;
+      crack(tl, tc);
+      flapAt = tc + D(0.12);
+    }
+    tl.to(anim, { flap: 1, duration: D(DURATIONS.flapOpen), ease: "back.out(1.15)" }, flapAt);
     tl.to(anim, { ...frames.open, duration: D(1.2), ease: "power2.inOut" }, 0.2);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anim, frames, D, reducedMotion, onOpenGesture]);
+  }, [anim, frames, D, reducedMotion, onOpenGesture, hasSeal]);
+
+  // ---- pull the seal / flap up to open --------------------------------------
+  const pullRef = useRef<{ cracked: boolean } | null>(null);
+  const backVisible = () => Math.cos(anim.envYaw) * Math.cos(anim.envPitch) < -0.15;
+
+  /** Returns true if this drag now controls the flap (instead of rotating the envelope). */
+  const pullBegin = useCallback(() => {
+    if (stateRef.current !== "SEALED" || !backVisible() || !begin()) return false;
+    pullRef.current = { cracked: !hasSeal || anim.sealCrack >= 1 };
+    activeRef.current = null;
+    const yaw = nearestEquivalent(anim.envYaw, Math.PI);
+    gsap.to(anim, { envYaw: yaw, envYawT: yaw, envPitch: 0, envPitchT: 0, bob: 0, duration: 0.35, ease: "power2.out" });
+    return true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anim, hasSeal]);
+
+  /** p = how far the pointer has travelled upward, as a fraction of the viewport height */
+  const pullMove = useCallback(
+    (p: number) => {
+      const st = pullRef.current;
+      if (!st) return;
+      const brk = hasSeal ? SEAL_BREAK : 0;
+      if (!st.cracked) {
+        const strain = Math.min(1, Math.max(0, p / brk));
+        // the flap strains against the wax but can't go far
+        gsap.to(anim, { sealStrain: strain, flap: 0.045 * strain, duration: 0.1, overwrite: "auto" });
+        if (p >= brk) {
+          st.cracked = true;
+          setState("OPENING");
+          markDone("open");
+          const tl = gsap.timeline();
+          crack(tl, 0);
+        }
+        return;
+      }
+      const f = Math.min(1, Math.max(0.045, (p - brk) / SEAL_SWING));
+      gsap.to(anim, { flap: f, duration: 0.12, ease: "power1.out", overwrite: "auto" });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [anim, hasSeal],
+  );
+
+  const pullEnd = useCallback(() => {
+    const st = pullRef.current;
+    if (!st) return;
+    pullRef.current = null;
+    if (!st.cracked) {
+      // let go too early: everything settles back, still sealed
+      gsap.to(anim, { sealStrain: 0, flap: 0, duration: 0.6, ease: "elastic.out(1, 0.45)", overwrite: "auto" });
+      gsap.to(anim, { bob: 1, duration: 0.8 });
+      end("SEALED");
+      return;
+    }
+    // the seal is broken: finish swinging it open
+    onOpenGesture?.();
+    setState("OPENING");
+    gsap.killTweensOf(anim, "flap");
+    const tl = gsap.timeline({ onComplete: () => end("FLAP_OPEN") });
+    tl.to(anim, { flap: 1, duration: D(DURATIONS.flapOpen * Math.max(0.35, 1 - anim.flap)), ease: "back.out(1.3)" }, 0);
+    tl.to(anim, { ...frames.open, duration: D(1.0), ease: "power2.inOut" }, 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anim, frames, D, onOpenGesture]);
 
   const takeOutCard = useCallback(() => {
     if (stateRef.current !== "FLAP_OPEN" || !begin()) return;
@@ -147,13 +240,18 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
     toBack(tl, 0);
     tl.to(anim, { flap: 0, duration: D(DURATIONS.closeEnvelope), ease: "power2.inOut" }, reducedMotion ? 0 : D(0.25));
     tl.to(anim, { ...frames.sealed, duration: D(1.0), ease: "power2.inOut" }, "<");
+    if (hasSeal) {
+      // press the two halves back together
+      tl.to(anim, { sealCrack: 0, duration: D(0.35), ease: "back.out(1.8)" }, ">-0.05");
+      tl.to(anim, { squish: 0.6, duration: 0.06 }, "<").to(anim, { squish: 0, duration: 0.45, ease: "elastic.out(1, 0.4)" });
+    }
     // flip it back over to the address side, with a little flourish
     const yaw = nearestEquivalent(anim.envYaw + Math.PI, SEALED_TILT.yaw);
     if (reducedMotion) tl.set(anim, { envYaw: yaw, envYawT: yaw, envPitch: SEALED_TILT.pitch, envPitchT: SEALED_TILT.pitch });
     else tl.to(anim, { envYaw: yaw, envYawT: yaw, envPitch: SEALED_TILT.pitch, envPitchT: SEALED_TILT.pitch, duration: D(0.8), ease: "back.inOut(1.2)" }, ">-0.1");
     tl.to(anim, { bob: 1, duration: D(0.8) }, "<");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anim, frames, D, reducedMotion]);
+  }, [anim, frames, D, reducedMotion, hasSeal]);
 
   const frontVisible = () => Math.cos(anim.envYaw) * Math.cos(anim.envPitch) > 0.15;
 
@@ -190,9 +288,9 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
         return;
       }
       if (s === "SEALED") openEnvelope(); // the pocketed card sits inside the envelope, so any hit opens
-      else if (s === "FLAP_OPEN" && (target === "card" || target === "envelope")) takeOutCard();
+      else if (s === "FLAP_OPEN" && target !== "stamp") takeOutCard();
       else if ((s === "CARD_CLOSED" || s === "CARD_OPEN") && target === "card") toggleCard();
-      else if (target === "envelope") boop();
+      else if (target === "envelope" || target === "flap" || target === "seal") boop();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [anim, peelStamp, openEnvelope, takeOutCard, toggleCard],
@@ -214,6 +312,9 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
     putBack,
     closeEnvelope,
     peelStamp,
+    pullBegin,
+    pullMove,
+    pullEnd,
     initialFrame: frames.sealed,
   };
 }

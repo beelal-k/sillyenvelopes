@@ -2,6 +2,7 @@ import "server-only";
 import { ENVELOPES, SURFACES, isEnvelopeStyle, type Surface } from "./templates";
 import { publicUrl, type AssetMap, type CardRow } from "./store";
 import type { ViewerCard } from "@/components/viewer/types";
+import { normalizeSeal } from "./seal";
 
 export const VARIANTS = ["2048", "1024"] as const;
 export type Variant = (typeof VARIANTS)[number] | "og" | "audio";
@@ -42,6 +43,7 @@ export function toViewerCard(row: CardRow): ViewerCard | null {
     surfaces,
     audioUrl: row.audio_path ? publicUrl(row.audio_path) : null,
     audioVolume: row.audio_volume ?? 0.7,
+    seal: normalizeSeal(row.seal),
   };
 }
 

@@ -11,7 +11,7 @@ import type { Active, Anim } from "./anim";
 import { Envelope, FLAP_OPEN_ANGLE } from "./Envelope";
 import { Card } from "./Card";
 
-export type HitTarget = "stamp" | "card" | "envelope";
+export type HitTarget = "stamp" | "card" | "envelope" | "seal" | "flap";
 
 export interface SceneProps {
   spec: EnvelopeSpec;
@@ -24,6 +24,9 @@ export interface SceneProps {
   onTap: (target: HitTarget | null) => void;
   onDragStart: () => void;
   onReady: () => void;
+  /** pulling the seal / flap upward opens the envelope */
+  pull: { begin: () => boolean; move: (p: number) => void; end: () => void };
+  seal?: import("@/lib/seal").SealConfig | null;
 }
 
 const PITCH_LIMIT = (35 * Math.PI) / 180;
@@ -56,7 +59,16 @@ export function pocketMetrics(spec: EnvelopeSpec) {
 }
 
 export function Scene(props: SceneProps) {
-  const { spec, assets, anim, activeRef, stateRef, reducedMotion, onTap, onDragStart, onReady } = props;
+  const { spec, assets, anim, activeRef, stateRef, reducedMotion, onTap, onDragStart, onReady, pull, seal } = props;
+  // handlers live in refs so re-renders (e.g. a hint disappearing mid-drag) never re-bind the listeners
+  const pullRef = useRef(pull);
+  const tapRef = useRef(onTap);
+  const dragStartRef = useRef(onDragStart);
+  useEffect(() => {
+    pullRef.current = pull;
+    tapRef.current = onTap;
+    dragStartRef.current = onDragStart;
+  });
   const { gl, camera, scene, size, raycaster } = useThree();
   const envFrame = useRef<THREE.Group>(null);
   const envScale = useRef<THREE.Group>(null);
@@ -73,6 +85,7 @@ export function Scene(props: SceneProps) {
       gl.initTexture(t);
     }
     gl.initTexture(assets.perfMask);
+    if (assets.sealNormal) gl.initTexture(assets.sealNormal);
     // compile shaders too, then wait two frames so the first visible frame is complete
     gl.compile(scene, camera);
     let raf2 = 0;
@@ -89,7 +102,8 @@ export function Scene(props: SceneProps) {
   // ---- drag to rotate / tap detection --------------------------------------
   useEffect(() => {
     const el = gl.domElement;
-    let down: { x: number; y: number; t: number; id: number } | null = null;
+    let down: { x: number; y: number; t: number; id: number; target: HitTarget | null } | null = null;
+    let pulling = false;
     let last = { x: 0, y: 0, t: 0 };
     let vel = { yaw: 0, pitch: 0 };
     let dragging = false;
@@ -98,7 +112,8 @@ export function Scene(props: SceneProps) {
 
     const onDown = (e: PointerEvent) => {
       if (down) return;
-      down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+      down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, target: stateRef.current === "SEALED" ? pick(e) : null };
+      pulling = false;
       last = { x: e.clientX, y: e.clientY, t: down.t };
       vel = { yaw: 0, pitch: 0 };
       dragging = false;
@@ -111,9 +126,17 @@ export function Scene(props: SceneProps) {
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       if (!dragging && moved >= TAP_MAX_MOVE_PX) {
         dragging = true;
-        onDragStart();
+        const dyUp = down.y - e.clientY;
+        const fromFlap = down.target === "seal" || down.target === "flap";
+        // an upward pull that starts on the seal (or flap) opens instead of rotating
+        if (fromFlap && dyUp > Math.abs(e.clientX - down.x) * 0.8 && pullRef.current.begin()) pulling = true;
+        else dragStartRef.current();
       }
       if (!dragging) return;
+      if (pulling) {
+        pullRef.current.move(Math.max(0, down.y - e.clientY) / Math.max(1, size.height));
+        return;
+      }
       const active = activeRef.current;
       const now = performance.now();
       const dx = e.clientX - last.x;
@@ -154,8 +177,14 @@ export function Scene(props: SceneProps) {
       const dt = performance.now() - down.t;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       const wasDrag = dragging;
+      const wasPull = pulling;
       down = null;
       dragging = false;
+      pulling = false;
+      if (wasPull) {
+        pullRef.current.end();
+        return;
+      }
       if (wasDrag) {
         release();
         return;
@@ -163,14 +192,16 @@ export function Scene(props: SceneProps) {
       if (moved < TAP_MAX_MOVE_PX && dt < TAP_MAX_MS) {
         const target = pick(e);
         if (process.env.NODE_ENV !== "production") console.debug("[tap]", target);
-        onTap(target);
+        tapRef.current(target);
       }
     };
     const onCancel = (e: PointerEvent) => {
       if (!down || e.pointerId !== down.id) return;
-      if (dragging) release();
+      if (pulling) pullRef.current.end();
+      else if (dragging) release();
       down = null;
       dragging = false;
+      pulling = false;
     };
 
     const ndc = new THREE.Vector2();
@@ -188,6 +219,10 @@ export function Scene(props: SceneProps) {
       const limit = solid ? solid.distance : Infinity;
       const stamp = hits.find((h) => h.object.userData.hit === "stamp" && h.distance <= limit + 0.05);
       if (stamp) return "stamp";
+      if (stateRef.current === "SEALED") {
+        const lid = hits.find((h) => (h.object.userData.hit === "seal" || h.object.userData.hit === "flap") && h.distance <= limit + 0.05);
+        if (lid) return lid.object.userData.hit as HitTarget;
+      }
       const card = hits.find((h) => h.object.userData.hit === "card" && h.distance <= limit + 0.3);
       if (card) return "card";
       return (solid ?? hits[0]).object.userData.hit as HitTarget;
@@ -205,7 +240,7 @@ export function Scene(props: SceneProps) {
       el.removeEventListener("pointercancel", onCancel);
       el.removeEventListener("lostpointercapture", onCancel);
     };
-  }, [gl, camera, scene, raycaster, size.width, anim, activeRef, onTap, onDragStart]);
+  }, [gl, camera, scene, raycaster, size.width, size.height, anim, activeRef, stateRef]);
 
   // ---- per-frame: apply the animated scalars to transforms -----------------
   useFrame((state, delta) => {
@@ -290,7 +325,7 @@ export function Scene(props: SceneProps) {
       <directionalLight position={[-3, 2, -8]} intensity={1.1} color="#fff6ee" />
       <group ref={envFrame}>
         <group ref={envScale}>
-          <Envelope spec={spec} assets={assets} anim={anim} />
+          <Envelope spec={spec} assets={assets} anim={anim} seal={seal} />
         </group>
       </group>
       <group ref={cardRoot}>

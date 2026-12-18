@@ -5,6 +5,7 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import { env, hasR2, r2Endpoint, sessionKey } from "./env";
 import type { Surface } from "./templates";
+import type { SealConfig } from "./seal";
 
 export const CACHE_SECONDS = 60 * 60 * 24 * 365;
 
@@ -20,6 +21,8 @@ export interface CardRow {
   assets: AssetMap;
   audio_path: string | null;
   audio_volume: number;
+  /** wax seal; missing on cards made before seals existed */
+  seal?: SealConfig | null;
   created_at: string;
 }
 

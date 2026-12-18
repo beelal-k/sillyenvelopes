@@ -13,6 +13,7 @@ interface Props {
   onPutBack: () => void;
   onCloseEnvelope: () => void;
   onPeel: () => void;
+  hasSeal?: boolean;
 }
 
 const HINTS: Partial<Record<CardState, { kind: HintKind; text: string }>> = {
@@ -24,7 +25,7 @@ const HINTS: Partial<Record<CardState, { kind: HintKind; text: string }>> = {
 export function Overlay(p: Props) {
   const { state, done } = p;
   const settled = state === "SEALED" || state === "FLAP_OPEN" || state === "CARD_CLOSED" || state === "CARD_OPEN";
-  const hint = HINTS[state];
+  const hint = state === "SEALED" && p.hasSeal ? { kind: "open" as const, text: "Tap, or pull the wax seal up" } : HINTS[state];
   const showHint = settled && hint && !done[hint.kind];
   const showSpin = settled && !done.rotate;
 

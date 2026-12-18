@@ -15,14 +15,20 @@ import {
   buildPocketWallGeometry,
 } from "./geometry";
 import { Stamp } from "./Stamp";
+import type { SealConfig } from "@/lib/seal";
+import { WaxSealLower, WaxSealUpper, useWaxSeal } from "./WaxSeal";
 
-/** Open flap angle (radians). Slightly under 180° so the lining faces the viewer. */
-export const FLAP_OPEN_ANGLE = (165 * Math.PI) / 180;
+/**
+ * Open flap angle (radians). Past 180° so the open flap leans back, away from the viewer:
+ * the card then slides out in front of it, and the lining still faces the camera.
+ */
+export const FLAP_OPEN_ANGLE = (200 * Math.PI) / 180;
 
 const PAPER = { roughness: 0.85, metalness: 0 };
 
-export function Envelope({ spec, assets, anim }: { spec: EnvelopeSpec; assets: LoadedAssets; anim: Anim }) {
+export function Envelope({ spec, assets, anim, seal }: { spec: EnvelopeSpec; assets: LoadedAssets; anim: Anim; seal?: SealConfig | null }) {
   const W = spec.width;
+  const sealParts = useWaxSeal(spec, seal, assets.sealNormal);
   const H = spec.height;
   const flapRef = useRef<THREE.Group>(null);
 
@@ -69,6 +75,7 @@ export function Envelope({ spec, assets, anim }: { spec: EnvelopeSpec; assets: L
   });
 
   const env = { hit: "envelope" };
+  const flap = { hit: "flap" };
 
   return (
     <group>
@@ -83,9 +90,11 @@ export function Envelope({ spec, assets, anim }: { spec: EnvelopeSpec; assets: L
       <mesh geometry={geos.sideH} material={mats.edge} position-y={-H / 2} rotation-x={Math.PI / 2} userData={env} />
       {/* flap, pivoting on the hinge at the top of the back panel */}
       <group ref={flapRef} position={[0, H / 2, -ENV_T - 0.006]}>
-        <mesh geometry={geos.flapOuter} material={mats.flapOuter} position-z={-0.0015} userData={env} />
-        <mesh geometry={geos.flapInner} material={mats.flapInner} position-z={0.0015} userData={env} />
+        <mesh geometry={geos.flapOuter} material={mats.flapOuter} position-z={-0.0015} userData={flap} />
+        <mesh geometry={geos.flapInner} material={mats.flapInner} position-z={0.0015} userData={flap} />
+        {sealParts && <WaxSealUpper parts={sealParts} anim={anim} />}
       </group>
+      {sealParts && <WaxSealLower spec={spec} parts={sealParts} anim={anim} />}
       <Stamp spec={spec} assets={assets} anim={anim} />
     </group>
   );

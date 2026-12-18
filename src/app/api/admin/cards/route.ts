@@ -4,6 +4,7 @@ import { AUDIO_TYPES, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, buildAssetMap, cardSizeF
 import { insertCard, signUpload, updateCard } from "@/lib/store";
 import { SURFACES, isEnvelopeStyle, type Surface } from "@/lib/templates";
 import { newSlug } from "@/lib/slug";
+import { normalizeSeal } from "@/lib/seal";
 
 interface FileReq {
   surface?: string;
@@ -16,7 +17,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireAdmin();
   if (denied) return denied;
 
-  let body: { title?: unknown; envelopeStyle?: unknown; files?: unknown; audio?: unknown; audioVolume?: unknown };
+  let body: { title?: unknown; envelopeStyle?: unknown; files?: unknown; audio?: unknown; audioVolume?: unknown; seal?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -57,6 +58,7 @@ export async function POST(req: NextRequest) {
     assets: {},
     audio_path: null,
     audio_volume: audioVolume,
+    seal: normalizeSeal(body.seal),
   });
   const id = row.id;
   const assets = buildAssetMap(id);

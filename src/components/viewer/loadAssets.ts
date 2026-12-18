@@ -1,5 +1,7 @@
 import * as THREE from "three";
 import { SURFACES, STAMP, type Surface } from "@/lib/templates";
+import type { SealConfig } from "@/lib/seal";
+import { emblemMap, emblemNormalMap, ensureSealFont } from "./sealArt";
 
 export interface LoadedAssets {
   textures: Record<Surface, THREE.Texture>;
@@ -7,6 +9,8 @@ export interface LoadedAssets {
   liningTint: THREE.Color;
   paperTint: THREE.Color;
   cardTint: THREE.Color;
+  /** wax seal emblem normal map (only when the card has a seal) */
+  sealNormal: THREE.Texture | null;
   dispose: () => void;
 }
 
@@ -100,6 +104,7 @@ export async function loadAssets(
   onProgress: (frac: number) => void,
   liningHingeFrac: number,
   signal?: AbortSignal,
+  seal?: SealConfig | null,
 ): Promise<LoadedAssets> {
   const loaded: Record<string, number> = {};
   const totals: Record<string, number> = {};
@@ -149,6 +154,11 @@ export async function loadAssets(
     if (s === "card_back") cardTint = averageColor(bmp);
   }
   const perfMask = makePerforationMask();
+  let sealNormal: THREE.Texture | null = null;
+  if (seal) {
+    await ensureSealFont();
+    sealNormal = emblemNormalMap(emblemMap(seal));
+  }
 
   return {
     textures,
@@ -156,6 +166,7 @@ export async function loadAssets(
     liningTint,
     paperTint,
     cardTint,
+    sealNormal,
     dispose: () => {
       for (const s of SURFACES) {
         const img = textures[s].image as ImageBitmap | undefined;
@@ -163,6 +174,7 @@ export async function loadAssets(
         img?.close?.();
       }
       perfMask.dispose();
+      sealNormal?.dispose();
     },
   };
 }

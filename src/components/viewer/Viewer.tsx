@@ -75,6 +75,7 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
     reducedMotion,
     onOpenGesture: music.start,
     onCardOpened: () => confetti.current?.burst({ count: 90 }),
+    hasSeal: !!card.seal,
     onStampPeeled: () => confetti.current?.burst({ count: 24, hearts: true, y: window.innerHeight * 0.3, x: window.innerWidth * 0.65 }),
   });
 
@@ -102,7 +103,7 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
     const ac = new AbortController();
     let local: LoadedAssets | null = null;
     const urls = card.surfaces[tier] as Record<Surface, string>;
-    loadAssets(urls, setProgress, 1 - spec.flapPx.h / spec.liningPx.h, ac.signal)
+    loadAssets(urls, setProgress, 1 - spec.flapPx.h / spec.liningPx.h, ac.signal, card.seal)
       .then((a) => {
         if (ac.signal.aborted) {
           a.dispose();
@@ -121,7 +122,7 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
       ac.abort();
       local?.dispose();
     };
-  }, [canLoad, tier, card.surfaces, spec]);
+  }, [canLoad, tier, card.surfaces, card.seal, spec]);
 
   const allLoaded = !!assets && music.ready;
   useEffect(() => {
@@ -184,6 +185,8 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
               reducedMotion={reducedMotion}
               onTap={machine.onTap}
               onDragStart={machine.onDragStart}
+              pull={{ begin: machine.pullBegin, move: machine.pullMove, end: machine.pullEnd }}
+              seal={card.seal}
               onReady={() => setSceneReady(true)}
             />
           </Canvas>
@@ -204,6 +207,7 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
             onPutBack={machine.putBack}
             onCloseEnvelope={machine.closeEnvelope}
             onPeel={machine.peelStamp}
+            hasSeal={!!card.seal}
           />
           {music.enabled && (
             <div className="pointer-events-none absolute right-0 top-0 z-30 p-4" style={{ paddingTop: "max(1rem, env(safe-area-inset-top))" }}>

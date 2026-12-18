@@ -23,7 +23,8 @@ Set at least `ADMIN_PASSWORD` in `.env.local`, then:
 npm run dev
 ```
 
-- http://localhost:3000/demo shows a demo envelope (template artwork). Add `?style=A7-euro-flap` etc.
+- http://localhost:3000/demo shows a demo envelope (template artwork). Add `?style=A7-euro-flap` etc.,
+  and seal options like `&seal=initial&letter=B&color=%2322396a&shimmer=1` (or `&seal=none`).
 - http://localhost:3000/admin is the artist area.
 
 Without the R2 variables the app runs in **local mode**: cards and files are saved in `.data/`
@@ -68,7 +69,7 @@ Card records are readable by anyone who knows the card id; they hold only the ti
 
 1. `/admin` → **Download templates** (one folder per envelope style, plus `templates.json`).
 2. Paint over the template PNGs and keep the exact pixel sizes. Export PNG.
-3. **New card** → pick the envelope style → drop all 9 PNGs at once (matched by file name) → optional song → **Create card**.
+3. **New card** → pick the envelope style → drop all 9 PNGs at once (matched by file name) → wax seal (design, letter, colour) → optional song → **Create card**.
 4. Copy the link and send it. 💌
 
 Uploads are validated against the template size. A file with the same aspect ratio (within 0.5%) is resized with Lanczos,
@@ -107,4 +108,9 @@ src/app/api/…                 create (presigned upload URLs), finalize, delete
 - **Stamp peel**: `PEEL_MODE = 'curl'` by default. If it isn't smooth enough on real phones (target 55 fps),
   set it to `'lift'` in `src/lib/config.ts`.
 - **Rendering** uses no tone mapping (`flat`), so artwork colours stay true.
+- **Wax seal** (`src/lib/seal.ts`, `src/components/viewer/sealArt.ts`, `WaxSeal.tsx`): procedural, no image upload.
+  It sits on the flap tip in two halves that meet along a jagged crack. Opening cracks it (top half rides up with the
+  flap, crumbs fly); closing presses it back together. Recipients can also **pull the seal (or flap) upward**: it strains,
+  snaps past ~14% of the screen height, then the flap follows the finger; letting go early springs it back shut.
+  The same generator draws the admin's 2D previews.
 - Pinch-zoom, replacing a single surface, and per-card background colours are P1 and not built yet.
