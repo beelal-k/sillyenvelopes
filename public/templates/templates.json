@@ -1,0 +1,271 @@
+{
+  "unit": "inch",
+  "envelopes": {
+    "A7-square-flap": {
+      "name": "A7 · Square flap",
+      "size_in": [
+        7.25,
+        5.25
+      ],
+      "flap": "square",
+      "flapDepth": 0.32,
+      "flapSvgPath": "M0,0 L2048,0 L1955.84,413.56 Q1943.55,475 1894.4,475 L153.6,475 Q104.45,475 92.16,413.56 Z",
+      "card": "card-5x7",
+      "files": {
+        "envelope_front": {
+          "file": "1_envelope_front.png",
+          "w": 2048,
+          "h": 1483
+        },
+        "envelope_back": {
+          "file": "2_envelope_back.png",
+          "w": 2048,
+          "h": 1483
+        },
+        "flap_outside": {
+          "file": "3_flap_outside.png",
+          "w": 2048,
+          "h": 475
+        },
+        "lining": {
+          "file": "4_lining.png",
+          "w": 2048,
+          "h": 1142
+        },
+        "stamp": {
+          "file": "5_stamp.png",
+          "w": 900,
+          "h": 1080
+        },
+        "card_front": {
+          "file": "6_card_front.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_inside_left": {
+          "file": "7_card_inside_left.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_inside_right": {
+          "file": "8_card_inside_right.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_back": {
+          "file": "9_card_back.png",
+          "w": 1463,
+          "h": 2048
+        }
+      }
+    },
+    "A7-pointed-flap": {
+      "name": "A7 · Pointed (baronial)",
+      "size_in": [
+        7.25,
+        5.25
+      ],
+      "flap": "pointed",
+      "flapDepth": 0.55,
+      "flapSvgPath": "M0,0 L2048,0 L2017.28,48.96 L1024,816 L30.72,48.96 Z",
+      "card": "card-5x7",
+      "files": {
+        "envelope_front": {
+          "file": "1_envelope_front.png",
+          "w": 2048,
+          "h": 1483
+        },
+        "envelope_back": {
+          "file": "2_envelope_back.png",
+          "w": 2048,
+          "h": 1483
+        },
+        "flap_outside": {
+          "file": "3_flap_outside.png",
+          "w": 2048,
+          "h": 816
+        },
+        "lining": {
+          "file": "4_lining.png",
+          "w": 2048,
+          "h": 1483
+        },
+        "stamp": {
+          "file": "5_stamp.png",
+          "w": 900,
+          "h": 1080
+        },
+        "card_front": {
+          "file": "6_card_front.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_inside_left": {
+          "file": "7_card_inside_left.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_inside_right": {
+          "file": "8_card_inside_right.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_back": {
+          "file": "9_card_back.png",
+          "w": 1463,
+          "h": 2048
+        }
+      }
+    },
+    "A7-euro-flap": {
+      "name": "A7 · Euro flap",
+      "size_in": [
+        7.25,
+        5.25
+      ],
+      "flap": "euro",
+      "flapDepth": 0.66,
+      "flapSvgPath": "M0,0 L2048,0 Q1904.64,244.75 1226.75,877.62 Q1024,1006.65 821.25,877.62 Q143.36,244.75 0,0 Z",
+      "card": "card-5x7",
+      "files": {
+        "envelope_front": {
+          "file": "1_envelope_front.png",
+          "w": 2048,
+          "h": 1483
+        },
+        "envelope_back": {
+          "file": "2_envelope_back.png",
+          "w": 2048,
+          "h": 1483
+        },
+        "flap_outside": {
+          "file": "3_flap_outside.png",
+          "w": 2048,
+          "h": 979
+        },
+        "lining": {
+          "file": "4_lining.png",
+          "w": 2048,
+          "h": 1646
+        },
+        "stamp": {
+          "file": "5_stamp.png",
+          "w": 900,
+          "h": 1080
+        },
+        "card_front": {
+          "file": "6_card_front.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_inside_left": {
+          "file": "7_card_inside_left.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_inside_right": {
+          "file": "8_card_inside_right.png",
+          "w": 1463,
+          "h": 2048
+        },
+        "card_back": {
+          "file": "9_card_back.png",
+          "w": 1463,
+          "h": 2048
+        }
+      }
+    },
+    "Square-6.5-contour-flap": {
+      "name": "6.5\" Square · Contour",
+      "size_in": [
+        6.5,
+        6.5
+      ],
+      "flap": "contour",
+      "flapDepth": 0.5,
+      "flapSvgPath": "M0,0 L2048,0 L1228.8,1024 L819.2,1024 Z",
+      "card": "card-6.25-square",
+      "files": {
+        "envelope_front": {
+          "file": "1_envelope_front.png",
+          "w": 2048,
+          "h": 2048
+        },
+        "envelope_back": {
+          "file": "2_envelope_back.png",
+          "w": 2048,
+          "h": 2048
+        },
+        "flap_outside": {
+          "file": "3_flap_outside.png",
+          "w": 2048,
+          "h": 1024
+        },
+        "lining": {
+          "file": "4_lining.png",
+          "w": 2048,
+          "h": 1946
+        },
+        "stamp": {
+          "file": "5_stamp.png",
+          "w": 900,
+          "h": 1080
+        },
+        "card_front": {
+          "file": "6_card_front.png",
+          "w": 2048,
+          "h": 2048
+        },
+        "card_inside_left": {
+          "file": "7_card_inside_left.png",
+          "w": 2048,
+          "h": 2048
+        },
+        "card_inside_right": {
+          "file": "8_card_inside_right.png",
+          "w": 2048,
+          "h": 2048
+        },
+        "card_back": {
+          "file": "9_card_back.png",
+          "w": 2048,
+          "h": 2048
+        }
+      }
+    }
+  },
+  "cards": {
+    "card-5x7": {
+      "id": "card-5x7",
+      "name": "5 × 7 card (portrait)",
+      "width": 5,
+      "height": 7,
+      "panelPx": {
+        "w": 1463,
+        "h": 2048
+      }
+    },
+    "card-6.25-square": {
+      "id": "card-6.25-square",
+      "name": "6.25\" square card",
+      "width": 6.25,
+      "height": 6.25,
+      "panelPx": {
+        "w": 2048,
+        "h": 2048
+      }
+    }
+  },
+  "stamp": {
+    "width": 1,
+    "height": 1.2,
+    "px": {
+      "w": 900,
+      "h": 1080
+    },
+    "perfRadiusPx": 22,
+    "perfCountTopBottom": 15,
+    "perfCountSides": 18,
+    "insetFrac": 0.06
+  }
+}

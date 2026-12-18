@@ -1,0 +1,300 @@
+"use client";
+
+import { useEffect, useMemo, useRef } from "react";
+import * as THREE from "three";
+import { useFrame, useThree } from "@react-three/fiber";
+import { ContactShadows } from "@react-three/drei";
+import { CARDS, type EnvelopeSpec, SURFACES } from "@/lib/templates";
+import { TAP_MAX_MOVE_PX, TAP_MAX_MS } from "@/lib/config";
+import type { LoadedAssets } from "./loadAssets";
+import type { Active, Anim } from "./anim";
+import { Envelope, FLAP_OPEN_ANGLE } from "./Envelope";
+import { Card } from "./Card";
+
+export type HitTarget = "stamp" | "card" | "envelope";
+
+export interface SceneProps {
+  spec: EnvelopeSpec;
+  assets: LoadedAssets;
+  anim: Anim;
+  /** which object drag-rotation applies to (null = locked, e.g. mid-transition) */
+  activeRef: React.RefObject<Active | null>;
+  stateRef: React.RefObject<string>;
+  reducedMotion: boolean;
+  onTap: (target: HitTarget | null) => void;
+  onDragStart: () => void;
+  onReady: () => void;
+}
+
+const PITCH_LIMIT = (35 * Math.PI) / 180;
+const EDGE_SNAP = (10 * Math.PI) / 180;
+const _v = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+const _q2 = new THREE.Quaternion();
+const _e = new THREE.Euler();
+const _m = new THREE.Matrix4();
+const _p0 = new THREE.Vector3();
+const _q0 = new THREE.Quaternion();
+const _s = new THREE.Vector3();
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** Geometry facts the rig needs to place the card in the pocket. */
+export function pocketMetrics(spec: EnvelopeSpec) {
+  const card = CARDS[spec.card];
+  const rotated = card.height > spec.height; // 5×7 lies sideways in the A7
+  const hp = rotated ? card.width : card.height;
+  const d = spec.flapDepth * spec.height;
+  const yBase = -spec.height / 2 + 0.06 + hp / 2;
+  // rise until the card's bottom clears the open flap's tip
+  const tipH = -d * Math.cos(FLAP_OPEN_ANGLE);
+  const travel = spec.height + tipH + 0.12 - 0.06;
+  return { card, rotated, hp, d, yBase, travel, tipH };
+}
+
+export function Scene(props: SceneProps) {
+  const { spec, assets, anim, activeRef, stateRef, reducedMotion, onTap, onDragStart, onReady } = props;
+  const { gl, camera, scene, size, raycaster } = useThree();
+  const envFrame = useRef<THREE.Group>(null);
+  const envScale = useRef<THREE.Group>(null);
+  const cardRoot = useRef<THREE.Group>(null);
+  const shadowRef = useRef<THREE.Group>(null);
+  const pm = useMemo(() => pocketMetrics(spec), [spec]);
+
+  // ---- upload all textures to the GPU before revealing anything ----------
+  useEffect(() => {
+    const maxAniso = gl.capabilities.getMaxAnisotropy();
+    for (const s of SURFACES) {
+      const t = assets.textures[s];
+      t.anisotropy = maxAniso;
+      gl.initTexture(t);
+    }
+    gl.initTexture(assets.perfMask);
+    // compile shaders too, then wait two frames so the first visible frame is complete
+    gl.compile(scene, camera);
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => onReady());
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [assets]);
+
+  // ---- drag to rotate / tap detection --------------------------------------
+  useEffect(() => {
+    const el = gl.domElement;
+    let down: { x: number; y: number; t: number; id: number } | null = null;
+    let last = { x: 0, y: 0, t: 0 };
+    let vel = { yaw: 0, pitch: 0 };
+    let dragging = false;
+
+    const radPerPx = () => (Math.PI * 1.6) / Math.max(320, Math.min(size.width, 900));
+
+    const onDown = (e: PointerEvent) => {
+      if (down) return;
+      down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId };
+      last = { x: e.clientX, y: e.clientY, t: down.t };
+      vel = { yaw: 0, pitch: 0 };
+      dragging = false;
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {}
+    };
+    const onMove = (e: PointerEvent) => {
+      if (!down || e.pointerId !== down.id) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      if (!dragging && moved >= TAP_MAX_MOVE_PX) {
+        dragging = true;
+        onDragStart();
+      }
+      if (!dragging) return;
+      const active = activeRef.current;
+      const now = performance.now();
+      const dx = e.clientX - last.x;
+      const dy = e.clientY - last.y;
+      const dt = Math.max(1, now - last.t);
+      last = { x: e.clientX, y: e.clientY, t: now };
+      if (!active) return;
+      const k = radPerPx();
+      const dyaw = dx * k;
+      const dpitch = dy * k * 0.8;
+      vel = { yaw: 0.8 * vel.yaw + 0.2 * (dyaw / dt), pitch: 0.8 * vel.pitch + 0.2 * (dpitch / dt) };
+      if (active === "envelope") {
+        anim.envYawT += dyaw;
+        anim.envPitchT = THREE.MathUtils.clamp(anim.envPitchT + dpitch, -PITCH_LIMIT, PITCH_LIMIT);
+      } else {
+        anim.cardYawT += dyaw;
+        anim.cardPitchT = THREE.MathUtils.clamp(anim.cardPitchT + dpitch, -PITCH_LIMIT, PITCH_LIMIT);
+      }
+    };
+    const release = () => {
+      const active = activeRef.current;
+      if (!active) return;
+      // fling, then avoid resting edge-on
+      const flingMs = 140;
+      const key = active === "envelope" ? "env" : "card";
+      let yaw = anim[`${key}YawT`] + vel.yaw * flingMs;
+      const pitch = THREE.MathUtils.clamp(anim[`${key}PitchT`] + vel.pitch * flingMs * 0.5, -PITCH_LIMIT, PITCH_LIMIT);
+      const m = ((yaw % Math.PI) + Math.PI) % Math.PI; // 0..π, π/2 = edge-on
+      if (Math.abs(m - Math.PI / 2) < EDGE_SNAP) {
+        // spring to whichever face is nearer
+        yaw = Math.round(yaw / Math.PI) * Math.PI;
+      }
+      anim[`${key}YawT`] = yaw;
+      anim[`${key}PitchT`] = pitch;
+    };
+    const onUp = (e: PointerEvent) => {
+      if (!down || e.pointerId !== down.id) return;
+      const dt = performance.now() - down.t;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
+      const wasDrag = dragging;
+      down = null;
+      dragging = false;
+      if (wasDrag) {
+        release();
+        return;
+      }
+      if (moved < TAP_MAX_MOVE_PX && dt < TAP_MAX_MS) onTap(pick(e));
+    };
+    const onCancel = (e: PointerEvent) => {
+      if (!down || e.pointerId !== down.id) return;
+      if (dragging) release();
+      down = null;
+      dragging = false;
+    };
+
+    const ndc = new THREE.Vector2();
+    const isShown = (o: THREE.Object3D | null) => {
+      for (let p = o; p; p = p.parent) if (!p.visible) return false;
+      return true;
+    };
+    const pick = (e: PointerEvent): HitTarget | null => {
+      const r = el.getBoundingClientRect();
+      ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+      raycaster.setFromCamera(ndc, camera);
+      const hits = raycaster.intersectObjects(scene.children, true).filter((h) => h.object.userData.hit && isShown(h.object));
+      if (!hits.length) return null;
+      const solid = hits.find((h) => !h.object.userData.area);
+      const limit = solid ? solid.distance : Infinity;
+      const stamp = hits.find((h) => h.object.userData.hit === "stamp" && h.distance <= limit + 0.05);
+      if (stamp) return "stamp";
+      const card = hits.find((h) => h.object.userData.hit === "card" && h.distance <= limit + 0.3);
+      if (card) return "card";
+      return (solid ?? hits[0]).object.userData.hit as HitTarget;
+    };
+
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerup", onUp);
+    el.addEventListener("pointercancel", onCancel);
+    el.addEventListener("lostpointercapture", onCancel);
+    return () => {
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerup", onUp);
+      el.removeEventListener("pointercancel", onCancel);
+      el.removeEventListener("lostpointercapture", onCancel);
+    };
+  }, [gl, camera, scene, raycaster, size.width, anim, activeRef, onTap, onDragStart]);
+
+  // ---- per-frame: apply the animated scalars to transforms -----------------
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    const t = state.clock.elapsedTime;
+    const k = 1 - Math.exp(-dt * 10);
+    anim.envYaw += (anim.envYawT - anim.envYaw) * k;
+    anim.envPitch += (anim.envPitchT - anim.envPitch) * k;
+    anim.cardYaw += (anim.cardYawT - anim.cardYaw) * k;
+    anim.cardPitch += (anim.cardPitchT - anim.cardPitch) * k;
+
+    const ef = envFrame.current;
+    const es = envScale.current;
+    const cr = cardRoot.current;
+    if (!ef || !es || !cr) return;
+
+    // envelope
+    const bob = reducedMotion ? 0 : anim.bob;
+    const bobY = Math.sin(t * 1.5) * 0.09 * bob;
+    const sway = Math.sin(t * 0.9) * 0.035 * bob;
+    const slideDrop = -anim.slide * pm.travel * 0.35;
+    const awayE = smooth(0, 1, anim.away);
+    ef.position.set(0, THREE.MathUtils.lerp(bobY + slideDrop, -3.3, awayE), THREE.MathUtils.lerp(0, -3.2, awayE));
+    _e.set(anim.envPitch, anim.envYaw, sway + awayE * 0.08, "XYZ");
+    ef.quaternion.setFromEuler(_e);
+    const sq = anim.squish;
+    es.scale.set((1 - 0.4 * awayE) * (1 + sq * 0.04), (1 - 0.4 * awayE) * (1 - sq * 0.05), 1 - 0.4 * awayE);
+    ef.updateMatrixWorld();
+
+    // card: pocket pose (in envelope frame) → stage pose (world)
+    const envS = 1 - 0.4 * awayE;
+    const peek =
+      stateRef.current === "FLAP_OPEN" && !reducedMotion ? Math.pow(0.5 + 0.5 * Math.sin(t * 2.4), 6) * 0.22 : 0;
+    const y = pm.yBase + anim.slide * pm.travel + peek + anim.peek * 0.35;
+    _v.set(0, y * envS, 0);
+    _q.setFromAxisAngle(THREE.Object3D.DEFAULT_UP, Math.PI);
+    if (pm.rotated) _q.multiply(_q2.setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2));
+    _m.compose(_v, _q, _s.set(1, 1, 1));
+    // envFrame carries no scale (that lives on envScale), so its world matrix is rigid
+    _m.premultiply(ef.matrixWorld);
+    _m.decompose(_p0, _q0, _s);
+
+    const l = anim.lift;
+    const le = l * l * (3 - 2 * l);
+    // stage pose
+    _e.set(anim.cardPitch, anim.cardYaw, 0, "XYZ");
+    _q2.setFromEuler(_e);
+    const stageY = anim.frameY;
+    cr.position.set(
+      THREE.MathUtils.lerp(_p0.x, 0, le),
+      THREE.MathUtils.lerp(_p0.y, stageY, le) + Math.sin(l * Math.PI) * 0.6,
+      THREE.MathUtils.lerp(_p0.z, 0.6, le) + Math.sin(l * Math.PI) * 1.2,
+    );
+    cr.quaternion.copy(_q0).slerp(_q2, le);
+    // a little celebratory twirl on the way out
+    if (l > 0 && l < 1) cr.rotateZ(Math.sin(l * Math.PI) * 0.18);
+    const cardS = THREE.MathUtils.lerp(envS, 1, le);
+    cr.scale.setScalar(cardS);
+
+    // shadow follows the framing floor
+    if (shadowRef.current) shadowRef.current.position.y = anim.frameY - anim.frameH * 0.47;
+
+    // camera framing
+    const cam = camera as THREE.PerspectiveCamera;
+    const aspect = size.width / Math.max(1, size.height);
+    const tanH = Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2);
+    const dist = Math.max(anim.frameH / 2 / tanH, anim.frameW / 2 / tanH / aspect);
+    const kc = 1 - Math.exp(-dt * 5);
+    cam.position.x += (0 - cam.position.x) * kc;
+    cam.position.y += (anim.frameY - cam.position.y) * kc;
+    cam.position.z += (dist + 0.6 - cam.position.z) * kc;
+    cam.lookAt(0, cam.position.y, 0);
+  });
+
+  return (
+    <>
+      <hemisphereLight args={["#fffdf8", "#d8cbbb", 1.25]} />
+      <ambientLight intensity={0.55} />
+      <directionalLight position={[3, 6, 8]} intensity={1.45} color="#fffaf2" />
+      <directionalLight position={[-3, 2, -8]} intensity={1.1} color="#fff6ee" />
+      <group ref={envFrame}>
+        <group ref={envScale}>
+          <Envelope spec={spec} assets={assets} anim={anim} />
+        </group>
+      </group>
+      <group ref={cardRoot}>
+        <Card card={pm.card} assets={assets} anim={anim} />
+      </group>
+      <group ref={shadowRef}>
+        <ContactShadows opacity={0.32} scale={22} blur={2.6} far={9} resolution={256} color="#6b5a48" />
+      </group>
+    </>
+  );
+}
+
+export { FLAP_OPEN_ANGLE };
