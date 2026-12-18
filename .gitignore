@@ -42,5 +42,3 @@ next-env.d.ts
 .data/
 !.env.example
 
-# agent instruction files
-CLAUDE.md
