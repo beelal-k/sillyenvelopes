@@ -5,7 +5,7 @@ The artist uploads her artwork in `/admin` and gets a shareable link: `/c/{slug}
 
 - **Viewer** (`/c/[slug]`): three.js + React Three Fiber, GSAP transitions, Howler music.
 - **Admin** (`/admin`): password login, cards list, new-card wizard with lossless in-browser encoding.
-- **Backend**: Supabase Postgres + Storage (free tier), Vercel Hobby.
+- **Backend**: Cloudflare R2 for files *and* card records (no database), Next.js on Vercel.
 
 ## Quick start (local, no accounts needed)
 
@@ -26,25 +26,43 @@ npm run dev
 - http://localhost:3000/demo shows a demo envelope (template artwork). Add `?style=A7-euro-flap` etc.
 - http://localhost:3000/admin is the artist area.
 
-Without Supabase variables the app runs in **local mode**: cards and files are saved in `.data/`
-on your computer. That's for development only; Vercel needs Supabase.
+Without the R2 variables the app runs in **local mode**: cards and files are saved in `.data/`
+on your computer. That's for development only; Vercel needs R2.
 
-## Going live (Supabase + Vercel)
+## Going live (Cloudflare R2 + Vercel)
 
-1. **Supabase**: create a free project. In *SQL Editor* run [`supabase/schema.sql`](supabase/schema.sql).
-   It creates the `cards` and `app_heartbeat` tables (RLS on, no public policies) and the public `cards` bucket
-   (50 MB per file, only webp/jpeg/mp3/m4a allowed).
-2. **Vercel**: import the repo and set these environment variables (see `.env.example`):
+1. **R2 bucket** (e.g. `sillyenvelopes`):
+   - *Settings → Public access*: connect a **custom domain** (e.g. `files.yourdomain.com`). The `r2.dev` URL also works,
+     but Cloudflare rate-limits it and says it's for development only.
+   - *Settings → CORS policy*: paste this, with your site's URL(s):
+     ```json
+     [
+       {
+         "AllowedOrigins": ["https://sillyenvelopes.vercel.app"],
+         "AllowedMethods": ["GET", "PUT", "HEAD"],
+         "AllowedHeaders": ["content-type", "cache-control"],
+         "MaxAgeSeconds": 3600
+       }
+     ]
+     ```
+     Browsers upload straight to R2 (presigned URLs) and the viewer fetches images with progress, so both need CORS.
+2. **R2 API token**: *R2 → Manage API tokens → Create*, permission **Object Read & Write**, limited to this bucket.
+   Copy the Access Key ID and Secret Access Key (shown once).
+3. **Vercel**: import the repo and set these environment variables (see `.env.example`):
    | Variable | Value |
    |---|---|
-   | `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Settings → API → Project URL |
-   | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Settings → API → service_role key (server only) |
+   | `R2_ACCOUNT_ID` | the hex id in `https://<id>.r2.cloudflarestorage.com` |
+   | `R2_ACCESS_KEY_ID` | from step 2 |
+   | `R2_SECRET_ACCESS_KEY` | from step 2 (server only) |
+   | `R2_BUCKET` | `sillyenvelopes` |
+   | `R2_PUBLIC_URL` | the public bucket URL from step 1, no trailing slash |
    | `ADMIN_PASSWORD` | the artist's password |
    | `SESSION_SECRET` | 32+ random characters (`openssl rand -base64 48`) |
-   | `CRON_SECRET` | 16+ random letters/numbers |
    | `NEXT_PUBLIC_SITE_URL` | your site URL, e.g. `https://sillyenvelopes.vercel.app` |
-3. Deploy. `vercel.json` adds a daily cron to `/api/keepalive` so the free Supabase project doesn't pause
-   after a week without activity (Hobby crons can run at most once a day).
+4. Deploy.
+
+Bucket layout: `{cardId}/…` card files, `meta/{cardId}.json` card record, `slugs/{slug}.json` link → card.
+Card records are readable by anyone who knows the card id; they hold only the title, style and file names.
 
 ## Making a card (for the artist)
 
@@ -74,7 +92,7 @@ src/lib/config.ts             PEEL_MODE ('curl' | 'lift'), durations, tap thresh
 src/components/viewer/        Viewer, Scene, Envelope, Card, Stamp, curl shader, state machine, overlay
 src/components/admin/         wizard, upload slots, style picker, encoder pool, uploader
 src/workers/encode.worker.ts  decode → validate → resize → lossless WebP (+1024, og.jpg)
-src/app/api/…                 create (signed upload URLs), finalize, delete, keepalive, dev-storage (local mode)
+src/app/api/…                 create (presigned upload URLs), finalize, delete, dev-storage (local mode)
 ```
 
 ## Notes and decisions

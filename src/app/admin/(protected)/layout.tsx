@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { isAdmin } from "@/lib/session";
-import { hasSupabase } from "@/lib/env";
+import { hasR2 } from "@/lib/env";
 import { logout } from "../login/actions";
 
 export const metadata = { robots: { index: false } };
@@ -28,15 +28,13 @@ export default async function AdminLayout({ children }: { children: React.ReactN
           </nav>
         </div>
       </header>
-      {!hasSupabase() && (
+      {!hasR2() && (
         <div className="border-b-2 border-ink bg-butter/60 px-4 py-2 text-center text-sm font-semibold">
-          Local mode: Supabase isn&apos;t configured, so cards are saved on this computer only (in <code>.data/</code>).
+          Local mode: R2 storage isn&apos;t configured, so cards are saved on this computer only (in <code>.data/</code>).
         </div>
       )}
       <main className="mx-auto max-w-6xl px-4 py-8">{children}</main>
       <footer className="mx-auto max-w-6xl px-4 pb-10 text-center font-hand text-lg text-ink-soft">
-        Heads-up: the free Supabase plan allows about 5 GB of downloads a month, so roughly 200–500 full card views.
-        <br />
         Each new card is its own link. Make as many as you like ✨
       </footer>
     </div>

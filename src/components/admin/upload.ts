@@ -16,7 +16,6 @@ export async function putWithRetry(
         xhr.open("PUT", url);
         xhr.setRequestHeader("content-type", contentType);
         xhr.setRequestHeader("cache-control", "max-age=31536000");
-        xhr.setRequestHeader("x-upsert", "true");
         xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
         xhr.onload = () =>
           xhr.status >= 200 && xhr.status < 300 ? resolve() : reject(new Error(`HTTP ${xhr.status}: ${xhr.responseText.slice(0, 200)}`));
