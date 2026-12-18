@@ -17,6 +17,22 @@ export const SURFACES = [
 ] as const;
 
 export type Surface = (typeof SURFACES)[number];
+
+/** How many printed faces the card has: 2 = a flat card (front + back), 4 = a folded card. */
+export type CardPages = 2 | 4;
+export const CARD_PAGE_OPTIONS: readonly CardPages[] = [2, 4];
+export const isCardPages = (v: unknown): v is CardPages => v === 2 || v === 4;
+export const DEFAULT_CARD_PAGES: CardPages = 4;
+
+/** The card's faces in reading order. */
+export function pageSurfaces(pages: CardPages): Surface[] {
+  return pages === 2 ? ["card_front", "card_back"] : ["card_front", "card_inside_left", "card_inside_right", "card_back"];
+}
+
+/** Every surface a card with this many faces needs. */
+export function surfacesFor(pages: CardPages): Surface[] {
+  return pages === 2 ? SURFACES.filter((s) => s !== "card_inside_left" && s !== "card_inside_right") : [...SURFACES];
+}
 export type FlapStyle = "square" | "pointed" | "euro" | "contour";
 export type CardId = "card-5x7" | "card-6.25-square";
 export type EnvelopeStyleId =

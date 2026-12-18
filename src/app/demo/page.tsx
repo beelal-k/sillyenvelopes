@@ -8,10 +8,10 @@ export const metadata = { title: "Demo envelope", robots: { index: false } };
 export default async function Demo({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const style = isEnvelopeStyle(sp.style) ? sp.style : "A7-pointed-flap";
-  // ?seal=none | heart | initial … &letter=B &color=%23226699 &shimmer=1
+  // ?pages=2 for a flat card · ?seal=none | heart | initial … &letter=B &color=%23226699 &shimmer=1
   const seal =
     sp.seal === "none"
       ? null
       : normalizeSeal({ ...DEFAULT_SEAL, design: sp.seal ?? DEFAULT_SEAL.design, letter: sp.letter ?? DEFAULT_SEAL.letter, color: sp.color ?? DEFAULT_SEAL.color, metallic: sp.shimmer === "1" });
-  return <ViewerLazy card={templateCard(style, null, seal)} />;
+  return <ViewerLazy card={templateCard(style, null, seal, sp.pages === "2" ? 2 : 4)} />;
 }

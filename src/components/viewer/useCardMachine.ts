@@ -2,14 +2,14 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import gsap from "gsap";
-import type { EnvelopeSpec } from "@/lib/templates";
+import type { CardPages, EnvelopeSpec, Surface } from "@/lib/templates";
 import { DURATIONS, PEEL_MODE } from "@/lib/config";
 import { type Active, type Anim, nearestEquivalent } from "./anim";
 import { pocketMetrics, type HitTarget } from "./Scene";
 
 export type CardState = "SEALED" | "OPENING" | "FLAP_OPEN" | "EXTRACTING" | "CARD_CLOSED" | "CARD_OPEN" | "PUTTING_BACK" | "CLOSING";
 
-export type HintKind = "open" | "takeOut" | "openCard" | "rotate";
+export type HintKind = "open" | "takeOut" | "openCard" | "rotate" | "read";
 
 interface Options {
   anim: Anim;
@@ -21,6 +21,10 @@ interface Options {
   /** the card has a wax seal on the flap */
   hasSeal?: boolean;
   onSealCracked?: () => void;
+  /** 2 = flat card (flips), 4 = folded card (opens) */
+  pages?: CardPages;
+  /** show this face full-screen (reading mode) */
+  onRead?: (face: Surface) => void;
 }
 
 /** Fraction of the viewport height you pull up before the wax gives way. */
@@ -30,12 +34,12 @@ const SEAL_SWING = 0.32;
 
 const SEALED_TILT = { yaw: -0.35, pitch: -0.12 };
 
-export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCardOpened, onStampPeeled, hasSeal = false, onSealCracked }: Options) {
+export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCardOpened, onStampPeeled, hasSeal = false, onSealCracked, pages = 4, onRead }: Options) {
   const [state, setStateRaw] = useState<CardState>("SEALED");
   const stateRef = useRef<CardState>("SEALED");
   const activeRef = useRef<Active | null>("envelope");
   const busyRef = useRef(false);
-  const [done, setDone] = useState<Record<HintKind, boolean>>({ open: false, takeOut: false, openCard: false, rotate: false });
+  const [done, setDone] = useState<Record<HintKind, boolean>>({ open: false, takeOut: false, openCard: false, rotate: false, read: false });
   const [stampGone, setStampGone] = useState(false);
 
   const pm = useMemo(() => pocketMetrics(spec), [spec]);
@@ -202,6 +206,16 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
   const toggleCard = useCallback(() => {
     const s = stateRef.current;
     if ((s !== "CARD_CLOSED" && s !== "CARD_OPEN") || !begin()) return;
+    if (pages === 2) {
+      // a flat card just turns over
+      markDone("openCard");
+      activeRef.current = null;
+      const tl = gsap.timeline({ onComplete: () => end("CARD_CLOSED") });
+      const facingFront = Math.cos(anim.cardYaw) > 0;
+      const yaw = nearestEquivalent(anim.cardYaw + Math.PI, facingFront ? Math.PI : 0);
+      tl.to(anim, { cardYaw: yaw, cardYawT: yaw, cardPitch: 0, cardPitchT: 0, duration: D(0.8), ease: "back.inOut(1.3)" }, 0);
+      return;
+    }
     const opening = s === "CARD_CLOSED";
     if (opening) markDone("openCard");
     activeRef.current = null;
@@ -213,7 +227,26 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
     tl.to(anim, { ...(opening ? frames.cardOpen : frames.cardClosed), duration: D(DURATIONS.cardOpen), ease: "power2.inOut" }, 0);
     if (opening) tl.call(() => onCardOpened?.(), undefined, D(0.55));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [anim, frames, D, onCardOpened]);
+  }, [anim, frames, D, onCardOpened, pages]);
+
+  /** After reading mode: pose the 3D card on the page the reader stopped at. */
+  const showFace = useCallback(
+    (face: Surface) => {
+      const s = stateRef.current;
+      if ((s !== "CARD_CLOSED" && s !== "CARD_OPEN") || !begin()) return;
+      const open = pages === 4 && (face === "card_inside_left" || face === "card_inside_right");
+      const yaw = nearestEquivalent(anim.cardYaw, face === "card_back" ? Math.PI : 0);
+      activeRef.current = null;
+      const tl = gsap.timeline({ onComplete: () => end(open ? "CARD_OPEN" : "CARD_CLOSED") });
+      if (open && anim.cardOpen < 1) markDone("openCard");
+      tl.to(anim, { cardYaw: yaw, cardYawT: yaw, cardPitch: 0, cardPitchT: 0, duration: D(0.5), ease: "power2.inOut" }, 0);
+      if (pages === 4) {
+        tl.to(anim, { cardOpen: open ? 1 : 0, ...(open ? frames.cardOpen : frames.cardClosed), duration: D(0.6), ease: "power2.inOut" }, 0);
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [anim, frames, D, pages],
+  );
 
   const putBack = useCallback(() => {
     const s = stateRef.current;
@@ -280,7 +313,7 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
   };
 
   const onTap = useCallback(
-    (target: HitTarget | null) => {
+    (target: HitTarget | null, face?: Surface) => {
       if (busyRef.current || !target) return;
       const s = stateRef.current;
       if (target === "stamp" && !anim.stampGone && (s === "SEALED" || s === "FLAP_OPEN")) {
@@ -289,11 +322,17 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
       }
       if (s === "SEALED") openEnvelope(); // the pocketed card sits inside the envelope, so any hit opens
       else if (s === "FLAP_OPEN" && target !== "stamp") takeOutCard();
-      else if ((s === "CARD_CLOSED" || s === "CARD_OPEN") && target === "card") toggleCard();
+      else if ((s === "CARD_CLOSED" || s === "CARD_OPEN") && target === "card") {
+        // read the face that was tapped (fallback: whichever is facing us)
+        const fallback: Surface =
+          s === "CARD_OPEN" ? "card_inside_right" : Math.cos(anim.cardYaw) * Math.cos(anim.cardPitch) >= 0 ? "card_front" : "card_back";
+        markDone("read");
+        onRead?.(face ?? fallback);
+      }
       else if (target === "envelope" || target === "flap" || target === "seal") boop();
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [anim, peelStamp, openEnvelope, takeOutCard, toggleCard],
+    [anim, peelStamp, openEnvelope, takeOutCard, toggleCard, onRead],
   );
 
   const onDragStart = useCallback(() => markDone("rotate"), [markDone]);
@@ -303,12 +342,14 @@ export function useCardMachine({ anim, spec, reducedMotion, onOpenGesture, onCar
     stateRef,
     activeRef,
     done,
+    markDone,
     stampGone,
     onTap,
     onDragStart,
     openEnvelope,
     takeOutCard,
     toggleCard,
+    showFace,
     putBack,
     closeEnvelope,
     peelStamp,

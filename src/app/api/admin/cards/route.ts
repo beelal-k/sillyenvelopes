@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/apiAuth";
 import { AUDIO_TYPES, MAX_AUDIO_BYTES, MAX_IMAGE_BYTES, buildAssetMap, cardSizeFor, objectName } from "@/lib/cards";
 import { insertCard, signUpload, updateCard } from "@/lib/store";
-import { SURFACES, isEnvelopeStyle, type Surface } from "@/lib/templates";
+import { DEFAULT_CARD_PAGES, isCardPages, isEnvelopeStyle, surfacesFor } from "@/lib/templates";
 import { newSlug } from "@/lib/slug";
 import { normalizeSeal } from "@/lib/seal";
 
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
   const denied = await requireAdmin();
   if (denied) return denied;
 
-  let body: { title?: unknown; envelopeStyle?: unknown; files?: unknown; audio?: unknown; audioVolume?: unknown; seal?: unknown };
+  let body: { title?: unknown; envelopeStyle?: unknown; files?: unknown; audio?: unknown; audioVolume?: unknown; seal?: unknown; pages?: unknown };
   try {
     body = await req.json();
   } catch {
@@ -27,10 +27,12 @@ export async function POST(req: NextRequest) {
   if (!isEnvelopeStyle(style)) return NextResponse.json({ error: "Unknown envelope style" }, { status: 400 });
   const title = typeof body.title === "string" ? body.title.trim().slice(0, 120) : "";
   const files = Array.isArray(body.files) ? (body.files as FileReq[]) : [];
+  const pages = isCardPages(body.pages) ? body.pages : DEFAULT_CARD_PAGES;
+  const surfaces = surfacesFor(pages);
 
   // every surface needs a 2048 + 1024 lossless webp, plus the og.jpg preview
   const need = new Set<string>(["og"]);
-  for (const s of SURFACES) for (const v of ["2048", "1024"]) need.add(`${s}@${v}`);
+  for (const s of surfaces) for (const v of ["2048", "1024"]) need.add(`${s}@${v}`);
   for (const f of files) {
     const key = f.variant === "og" ? "og" : `${f.surface}@${f.variant}`;
     if (!need.has(key)) return NextResponse.json({ error: `Unexpected file ${key}` }, { status: 400 });
@@ -59,14 +61,15 @@ export async function POST(req: NextRequest) {
     audio_path: null,
     audio_volume: audioVolume,
     seal: normalizeSeal(body.seal),
+    card_pages: pages,
   });
   const id = row.id;
-  const assets = buildAssetMap(id);
+  const assets = buildAssetMap(id, pages);
   const audioPath = audioExt ? `${id}/audio.${audioExt}` : null;
   await updateCard(id, { assets, audio_path: audioPath });
 
   const targets: { key: string; path: string }[] = [{ key: "og", path: `${id}/og.jpg` }];
-  for (const s of SURFACES as readonly Surface[]) {
+  for (const s of surfaces) {
     for (const v of ["2048", "1024"] as const) targets.push({ key: `${s}@${v}`, path: `${id}/${objectName(s, v)}` });
   }
   if (audioPath) targets.push({ key: "audio", path: audioPath });

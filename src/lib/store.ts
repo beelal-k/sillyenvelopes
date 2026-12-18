@@ -23,6 +23,8 @@ export interface CardRow {
   audio_volume: number;
   /** wax seal; missing on cards made before seals existed */
   seal?: SealConfig | null;
+  /** 2 = flat card, 4 = folded (missing on older cards → 4) */
+  card_pages?: 2 | 4;
   created_at: string;
 }
 

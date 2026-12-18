@@ -4,7 +4,8 @@ import type { SealConfig } from "@/lib/seal";
 import { emblemMap, emblemNormalMap, ensureSealFont } from "./sealArt";
 
 export interface LoadedAssets {
-  textures: Record<Surface, THREE.Texture>;
+  /** only the surfaces this card has (a 2-face card has no inside pages) */
+  textures: Partial<Record<Surface, THREE.Texture>>;
   perfMask: THREE.Texture;
   liningTint: THREE.Color;
   paperTint: THREE.Color;
@@ -100,18 +101,19 @@ export function makePerforationMask(): THREE.Texture {
 }
 
 export async function loadAssets(
-  urls: Record<Surface, string>,
+  urls: Partial<Record<Surface, string>>,
   onProgress: (frac: number) => void,
   liningHingeFrac: number,
   signal?: AbortSignal,
   seal?: SealConfig | null,
 ): Promise<LoadedAssets> {
+  const list = SURFACES.filter((s) => !!urls[s]);
   const loaded: Record<string, number> = {};
   const totals: Record<string, number> = {};
   const report = () => {
     let l = 0;
     let t = 0;
-    for (const s of SURFACES) {
+    for (const s of list) {
       const tot = totals[s] || 0;
       // unknown size → count as equal weight
       if (!tot) {
@@ -126,8 +128,8 @@ export async function loadAssets(
   };
 
   const bitmaps = await Promise.all(
-    SURFACES.map(async (s) => {
-      const blob = await fetchWithProgress(urls[s], (l, t) => {
+    list.map(async (s) => {
+      const blob = await fetchWithProgress(urls[s]!, (l, t) => {
         loaded[s] = l;
         totals[s] = t;
         report();
@@ -136,7 +138,7 @@ export async function loadAssets(
     }),
   );
 
-  const textures = {} as Record<Surface, THREE.Texture>;
+  const textures: Partial<Record<Surface, THREE.Texture>> = {};
   let liningTint = new THREE.Color("#f3ede4");
   let paperTint = new THREE.Color("#f6f1ea");
   let cardTint = new THREE.Color("#fbf8f3");
@@ -168,9 +170,9 @@ export async function loadAssets(
     cardTint,
     sealNormal,
     dispose: () => {
-      for (const s of SURFACES) {
-        const img = textures[s].image as ImageBitmap | undefined;
-        textures[s].dispose();
+      for (const t of Object.values(textures)) {
+        const img = t.image as ImageBitmap | undefined;
+        t.dispose();
         img?.close?.();
       }
       perfMask.dispose();

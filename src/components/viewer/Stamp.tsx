@@ -29,7 +29,7 @@ export function Stamp({ spec, assets, anim }: { spec: EnvelopeSpec; assets: Load
   const { geo, hitGeo, material, uniforms } = useMemo(() => {
     const geo = new THREE.PlaneGeometry(w, h, 36, 44);
     const hitGeo = new THREE.PlaneGeometry(w * 1.15, h * 1.15);
-    const { material, uniforms } = createStampCurlMaterial(assets.textures.stamp, assets.perfMask);
+    const { material, uniforms } = createStampCurlMaterial(assets.textures.stamp!, assets.perfMask);
     material.alphaTest = 0.02;
     return { geo, hitGeo, material, uniforms };
   }, [assets, w, h]);

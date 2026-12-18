@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   ENVELOPES,
   SURFACES,
+  surfacesFor,
+  type CardPages,
   SURFACE_LABELS,
   guessSurface,
   surfacePx,
@@ -39,6 +41,8 @@ function audioType(f: File): { type: string; ext: "mp3" | "m4a" } | null {
 export function NewCardForm() {
   const [title, setTitle] = useState("");
   const [style, setStyle] = useState<EnvelopeStyleId>("A7-pointed-flap");
+  const [pages, setPages] = useState<CardPages>(4);
+  const needed = useMemo(() => surfacesFor(pages), [pages]);
   const [slots, setSlots] = useState<Record<Surface, SlotState>>(emptySlots);
   const [audio, setAudio] = useState<{ file: File; url: string; type: string; ext: "mp3" | "m4a" } | null>(null);
   const [audioErr, setAudioErr] = useState<string | null>(null);
@@ -111,6 +115,7 @@ export function NewCardForm() {
     const list = Array.from(files);
     const matched: string[] = [];
     const skipped: string[] = [];
+    const unneeded: string[] = [];
     for (const f of list) {
       if (audioType(f)) {
         pickAudio(f);
@@ -118,6 +123,10 @@ export function NewCardForm() {
         continue;
       }
       const s = guessSurface(f.name);
+      if (s && !needed.includes(s)) {
+        unneeded.push(f.name);
+        continue;
+      }
       if (s) {
         process(s, f, style);
         matched.push(`${f.name} → ${SURFACE_LABELS[s]}`);
@@ -125,6 +134,7 @@ export function NewCardForm() {
     }
     setBulkMsg(
       `Matched ${matched.length} file${matched.length === 1 ? "" : "s"}.` +
+        (unneeded.length ? ` Skipped ${unneeded.join(", ")}: a 2-face card has no inside pages.` : "") +
         (skipped.length ? ` Couldn't tell where these go: ${skipped.join(", ")}. Drop them on a slot instead.` : ""),
     );
   };
@@ -140,25 +150,25 @@ export function NewCardForm() {
     });
   };
 
-  const readyCount = SURFACES.filter((s) => slots[s].status === "valid" || slots[s].status === "resized").length;
-  const processing = SURFACES.some((s) => slots[s].status === "processing");
-  const allReady = readyCount === SURFACES.length && !processing;
+  const readyCount = needed.filter((s) => slots[s].status === "valid" || slots[s].status === "resized").length;
+  const processing = needed.some((s) => slots[s].status === "processing");
+  const allReady = readyCount === needed.length && !processing;
 
   const previewCard = useMemo<ViewerCard | null>(() => {
     if (!allReady) return null;
-    const full = {} as Record<Surface, string>;
-    const half = {} as Record<Surface, string>;
-    for (const s of SURFACES) {
+    const full: Partial<Record<Surface, string>> = {};
+    const half: Partial<Record<Surface, string>> = {};
+    for (const s of needed) {
       full[s] = URL.createObjectURL(slots[s].full!);
       half[s] = URL.createObjectURL(slots[s].half!);
     }
-    return { title, style, surfaces: { "2048": full, "1024": half }, fixedTier: true, audioUrl: audio?.url ?? null, audioFormat: audio?.ext, audioVolume: volume };
+    return { title, style, pages, surfaces: { "2048": full, "1024": half }, fixedTier: true, audioUrl: audio?.url ?? null, audioFormat: audio?.ext, audioVolume: volume };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allReady, slots, style, audio]);
+  }, [allReady, slots, style, audio, pages, needed]);
   useEffect(
     () => () => {
       if (!previewCard) return;
-      for (const t of ["2048", "1024"] as const) for (const s of SURFACES) URL.revokeObjectURL(previewCard.surfaces[t][s]);
+      for (const t of ["2048", "1024"] as const) for (const u of Object.values(previewCard.surfaces[t])) if (u) URL.revokeObjectURL(u);
     },
     [previewCard],
   );
@@ -168,7 +178,7 @@ export function NewCardForm() {
     setPhase({ kind: "uploading", frac: 0, label: "Licking the envelope…" });
     try {
       const blobs: Record<string, { blob: Blob; type: string }> = { og: { blob: slots.envelope_front.og!, type: "image/jpeg" } };
-      for (const s of SURFACES) {
+      for (const s of needed) {
         blobs[`${s}@2048`] = { blob: slots[s].full!, type: "image/webp" };
         blobs[`${s}@1024`] = { blob: slots[s].half!, type: "image/webp" };
       }
@@ -180,7 +190,7 @@ export function NewCardForm() {
       const res = await fetch("/api/admin/cards", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title, envelopeStyle: style, files, audio: audio ? { contentType: audio.type, bytes: audio.file.size } : undefined, audioVolume: volume, seal }),
+        body: JSON.stringify({ title, envelopeStyle: style, files, audio: audio ? { contentType: audio.type, bytes: audio.file.size } : undefined, audioVolume: volume, seal, pages }),
       });
       const created = await res.json();
       if (!res.ok) throw new Error(created.error ?? "Couldn't create the card");
@@ -268,12 +278,13 @@ export function NewCardForm() {
 
       <Section n={2} title="Pick an envelope" hint="this also picks the card size">
         <StylePicker value={style} onChange={changeStyle} disabled={busy} />
+        <PagesPicker value={pages} onChange={setPages} disabled={busy} />
       </Section>
 
       <Section
         n={3}
         title="Add your artwork"
-        hint={`${readyCount} / ${SURFACES.length} ready`}
+        hint={`${readyCount} / ${needed.length} ready`}
         extra={
           <a className="btn-sticker ghost small" href="/templates/envelope-templates.zip" download>
             ⬇ Templates
@@ -315,10 +326,10 @@ export function NewCardForm() {
           {bulkMsg && <p className="animate-pop-in text-sm font-semibold">{bulkMsg}</p>}
         </div>
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
-          {SURFACES.map((s, i) => (
+          {needed.map((s) => (
             <UploadSlot
               key={s}
-              index={i}
+              index={SURFACES.indexOf(s)}
               surface={s}
               label={SURFACE_LABELS[s]}
               px={surfacePx(style, s)}
@@ -405,9 +416,9 @@ export function NewCardForm() {
           </button>
           {!allReady && <span className="font-hand text-xl text-ink-soft">{processing
                 ? "still squishing pixels…"
-                : SURFACES.length - readyCount === 1
+                : needed.length - readyCount === 1
                   ? "add 1 more picture in step 3 to unlock these ✨"
-                  : `add ${SURFACES.length - readyCount} more pictures in step 3 to unlock these ✨`}</span>}
+                  : `add ${needed.length - readyCount} more pictures in step 3 to unlock these ✨`}</span>}
         </div>
         {phase.kind === "failed" && (
           <p role="alert" className="mt-3 max-w-xl rounded-xl border-2 border-tomato bg-tomato/10 px-3 py-2 text-sm font-semibold">
@@ -464,5 +475,62 @@ function Section({ n, title, hint, extra, children }: { n: number; title: string
       </div>
       {children}
     </section>
+  );
+}
+
+function PagesPicker({ value, onChange, disabled }: { value: CardPages; onChange: (p: CardPages) => void; disabled?: boolean }) {
+  const opts: { v: CardPages; title: string; sub: string; art: React.ReactNode }[] = [
+    {
+      v: 2,
+      title: "2 faces",
+      sub: "flat card · front + back",
+      art: (
+        <svg viewBox="0 0 64 48" className="h-12 w-16" aria-hidden>
+          <rect x="18" y="6" width="28" height="36" rx="2" fill="#fff" stroke="currentColor" strokeWidth="2.5" transform="rotate(-6 32 24)" />
+          <path d="M26 20h12M26 26h8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" transform="rotate(-6 32 24)" />
+        </svg>
+      ),
+    },
+    {
+      v: 4,
+      title: "4 faces",
+      sub: "folded card · front, inside ×2, back",
+      art: (
+        <svg viewBox="0 0 64 48" className="h-12 w-16" aria-hidden>
+          <path d="M32 8 L10 4 L10 42 L32 44 Z" fill="#fff" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" />
+          <path d="M32 8 L54 4 L54 42 L32 44 Z" fill="#fff" stroke="currentColor" strokeWidth="2.5" strokeLinejoin="round" />
+          <path d="M16 18h10M16 24h8M38 18h10M38 24h6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      ),
+    },
+  ];
+  return (
+    <fieldset className="mt-2">
+      <legend className="mb-2 font-bold">How many faces does the card have?</legend>
+      <div className="flex flex-wrap gap-3" role="radiogroup">
+        {opts.map((o) => {
+          const sel = o.v === value;
+          return (
+            <button
+              key={o.v}
+              type="button"
+              role="radio"
+              aria-checked={sel}
+              disabled={disabled}
+              onClick={() => onChange(o.v)}
+              className={`flex items-center gap-3 rounded-2xl border-2 px-4 py-2 text-left transition ${
+                sel ? "border-ink bg-butter shadow-[3px_3px_0_var(--color-ink)]" : "border-ink/20 bg-white hover:-translate-y-0.5 hover:border-ink/60"
+              }`}
+            >
+              {o.art}
+              <span className="flex flex-col">
+                <span className="font-display text-lg font-bold leading-tight">{o.title}</span>
+                <span className="text-sm text-ink-soft">{o.sub}</span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </fieldset>
   );
 }

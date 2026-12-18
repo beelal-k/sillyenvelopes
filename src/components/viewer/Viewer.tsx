@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
-import { CARDS, ENVELOPES, type Surface } from "@/lib/templates";
+import { CARDS, ENVELOPES, pageSurfaces, type Surface } from "@/lib/templates";
+import { ReadingView } from "./ReadingView";
 import { DEFAULT_BG, LS_CTX_LOST } from "@/lib/config";
 import type { ViewerCard } from "./types";
 import { loadAssets, type LoadedAssets } from "./loadAssets";
@@ -69,6 +70,8 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
   const anim = useMemo(() => createAnim(), []);
   const music = useMusic(card.audioUrl, card.audioVolume ?? 0.7, card.audioFormat);
 
+  const pages = card.pages ?? 4;
+  const [reading, setReading] = useState<Surface | null>(null);
   const machine = useCardMachine({
     anim,
     spec,
@@ -76,6 +79,8 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
     onOpenGesture: music.start,
     onCardOpened: () => confetti.current?.burst({ count: 90 }),
     hasSeal: !!card.seal,
+    pages,
+    onRead: (face) => setReading(face),
     onStampPeeled: () => confetti.current?.burst({ count: 24, hearts: true, y: window.innerHeight * 0.3, x: window.innerWidth * 0.65 }),
   });
 
@@ -102,7 +107,7 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
     if (!canLoad) return;
     const ac = new AbortController();
     let local: LoadedAssets | null = null;
-    const urls = card.surfaces[tier] as Record<Surface, string>;
+    const urls = card.surfaces[tier];
     loadAssets(urls, setProgress, 1 - spec.flapPx.h / spec.liningPx.h, ac.signal, card.seal)
       .then((a) => {
         if (ac.signal.aborted) {
@@ -187,6 +192,8 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
               onDragStart={machine.onDragStart}
               pull={{ begin: machine.pullBegin, move: machine.pullMove, end: machine.pullEnd }}
               seal={card.seal}
+              pages={pages}
+              onPinchRead={(face) => machine.onTap("card", face)}
               onReady={() => setSceneReady(true)}
             />
           </Canvas>
@@ -208,7 +215,20 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
             onCloseEnvelope={machine.closeEnvelope}
             onPeel={machine.peelStamp}
             hasSeal={!!card.seal}
+            pages={pages}
+            onRead={() => machine.onTap("card")}
           />
+          {reading && assets && (
+            <ReadingView
+              faces={pageSurfaces(pages)}
+              start={reading}
+              assets={assets}
+              onClose={(face) => {
+                setReading(null);
+                machine.showFace(face);
+              }}
+            />
+          )}
           {music.enabled && (
             <div className="pointer-events-none absolute right-0 top-0 z-30 p-4" style={{ paddingTop: "max(1rem, env(safe-area-inset-top))" }}>
               <MusicControls

@@ -24,7 +24,7 @@ npm run dev
 ```
 
 - http://localhost:3000/demo shows a demo envelope (template artwork). Add `?style=A7-euro-flap` etc.,
-  and seal options like `&seal=initial&letter=B&color=%2322396a&shimmer=1` (or `&seal=none`).
+  `&pages=2` for a flat card, and seal options like `&seal=initial&letter=B&color=%2322396a&shimmer=1` (or `&seal=none`).
 - http://localhost:3000/admin is the artist area.
 
 Without the R2 variables the app runs in **local mode**: cards and files are saved in `.data/`
@@ -69,7 +69,7 @@ Card records are readable by anyone who knows the card id; they hold only the ti
 
 1. `/admin` → **Download templates** (one folder per envelope style, plus `templates.json`).
 2. Paint over the template PNGs and keep the exact pixel sizes. Export PNG.
-3. **New card** → pick the envelope style → drop all 9 PNGs at once (matched by file name) → wax seal (design, letter, colour) → optional song → **Create card**.
+3. **New card** → pick the envelope style and **2 faces** (flat card) or **4 faces** (folded) → drop all the PNGs at once (matched by file name) → wax seal (design, letter, colour) → optional song → **Create card**.
 4. Copy the link and send it. 💌
 
 Uploads are validated against the template size. A file with the same aspect ratio (within 0.5%) is resized with Lanczos,
@@ -113,4 +113,9 @@ src/app/api/…                 create (presigned upload URLs), finalize, delete
   flap, crumbs fly); closing presses it back together. Recipients can also **pull the seal (or flap) upward**: it strains,
   snaps past ~14% of the screen height, then the flap follows the finger; letting go early springs it back shut.
   The same generator draws the admin's 2D previews.
-- Pinch-zoom, replacing a single surface, and per-card background colours are P1 and not built yet.
+- **Reading mode** (`ReadingView.tsx`): tapping a card face (or pinching it, or the 🔍 button) shows that page flat and
+  full-screen from the already-decoded image. Pinch / double-tap / ctrl+wheel zoom up to 5×, drag to pan, swipe or ‹ ›
+  to change page, tap / ✕ / Esc to go back; the 3D card then turns to the page you stopped on.
+- **Card faces**: 2 = flat card (front + back, the Flip button turns it over), 4 = folded card. Stored as `card_pages`;
+  older cards without it are treated as 4.
+- Replacing a single surface, and per-card background colours are P1 and not built yet.

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame, useThree } from "@react-three/fiber";
 import { ContactShadows } from "@react-three/drei";
-import { CARDS, type EnvelopeSpec, SURFACES } from "@/lib/templates";
+import { CARDS, type CardPages, type EnvelopeSpec, SURFACES, type Surface } from "@/lib/templates";
 import { TAP_MAX_MOVE_PX, TAP_MAX_MS } from "@/lib/config";
 import type { LoadedAssets } from "./loadAssets";
 import type { Active, Anim } from "./anim";
@@ -21,7 +21,10 @@ export interface SceneProps {
   activeRef: React.RefObject<Active | null>;
   stateRef: React.RefObject<string>;
   reducedMotion: boolean;
-  onTap: (target: HitTarget | null) => void;
+  onTap: (target: HitTarget | null, face?: Surface) => void;
+  /** a pinch-out (or trackpad pinch) on the card: open that face in reading mode */
+  onPinchRead: (face?: Surface) => void;
+  pages?: CardPages;
   onDragStart: () => void;
   onReady: () => void;
   /** pulling the seal / flap upward opens the envelope */
@@ -59,12 +62,14 @@ export function pocketMetrics(spec: EnvelopeSpec) {
 }
 
 export function Scene(props: SceneProps) {
-  const { spec, assets, anim, activeRef, stateRef, reducedMotion, onTap, onDragStart, onReady, pull, seal } = props;
+  const { spec, assets, anim, activeRef, stateRef, reducedMotion, onTap, onDragStart, onReady, pull, seal, pages, onPinchRead } = props;
   // handlers live in refs so re-renders (e.g. a hint disappearing mid-drag) never re-bind the listeners
   const pullRef = useRef(pull);
   const tapRef = useRef(onTap);
   const dragStartRef = useRef(onDragStart);
+  const pinchRef = useRef(onPinchRead);
   useEffect(() => {
+    pinchRef.current = onPinchRead;
     pullRef.current = pull;
     tapRef.current = onTap;
     dragStartRef.current = onDragStart;
@@ -81,6 +86,7 @@ export function Scene(props: SceneProps) {
     const maxAniso = gl.capabilities.getMaxAnisotropy();
     for (const s of SURFACES) {
       const t = assets.textures[s];
+      if (!t) continue;
       t.anisotropy = maxAniso;
       gl.initTexture(t);
     }
@@ -104,6 +110,15 @@ export function Scene(props: SceneProps) {
     const el = gl.domElement;
     let down: { x: number; y: number; t: number; id: number; target: HitTarget | null } | null = null;
     let pulling = false;
+    let pickedFace: Surface | undefined;
+    // pinch detection (two fingers on the card while it's on stage)
+    const touches = new Map<number, { x: number; y: number }>();
+    let pinch: { d0: number; fired: boolean } | null = null;
+    const onStage = () => stateRef.current === "CARD_CLOSED" || stateRef.current === "CARD_OPEN";
+    const spread = () => {
+      const [a, b] = [...touches.values()];
+      return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    };
     let last = { x: 0, y: 0, t: 0 };
     let vel = { yaw: 0, pitch: 0 };
     let dragging = false;
@@ -111,6 +126,15 @@ export function Scene(props: SceneProps) {
     const radPerPx = () => (Math.PI * 1.6) / Math.max(320, Math.min(size.width, 900));
 
     const onDown = (e: PointerEvent) => {
+      touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (touches.size === 2 && onStage()) {
+        // second finger: this is a pinch, not a drag
+        if (dragging) release();
+        down = null;
+        dragging = false;
+        pinch = { d0: spread().d, fired: false };
+        return;
+      }
       if (down) return;
       down = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, target: stateRef.current === "SEALED" ? pick(e) : null };
       pulling = false;
@@ -122,6 +146,21 @@ export function Scene(props: SceneProps) {
       } catch {}
     };
     const onMove = (e: PointerEvent) => {
+      if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pinch) {
+        if (touches.size === 2 && !pinch.fired) {
+          const sp = spread();
+          if (sp.d / Math.max(1, pinch.d0) > 1.12) {
+            pick({ clientX: sp.x, clientY: sp.y } as PointerEvent);
+            // the reading view takes over these fingers from here
+            touches.clear();
+            pinch = null;
+            down = null;
+            pinchRef.current(pickedFace);
+          }
+        }
+        return;
+      }
       if (!down || e.pointerId !== down.id) return;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       if (!dragging && moved >= TAP_MAX_MOVE_PX) {
@@ -173,6 +212,11 @@ export function Scene(props: SceneProps) {
       anim[`${key}PitchT`] = pitch;
     };
     const onUp = (e: PointerEvent) => {
+      touches.delete(e.pointerId);
+      if (pinch) {
+        if (touches.size === 0) pinch = null;
+        return;
+      }
       if (!down || e.pointerId !== down.id) return;
       const dt = performance.now() - down.t;
       const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y);
@@ -192,10 +236,12 @@ export function Scene(props: SceneProps) {
       if (moved < TAP_MAX_MOVE_PX && dt < TAP_MAX_MS) {
         const target = pick(e);
         if (process.env.NODE_ENV !== "production") console.debug("[tap]", target);
-        tapRef.current(target);
+        tapRef.current(target, pickedFace);
       }
     };
     const onCancel = (e: PointerEvent) => {
+      touches.delete(e.pointerId);
+      if (pinch && touches.size === 0) pinch = null;
       if (!down || e.pointerId !== down.id) return;
       if (pulling) pullRef.current.end();
       else if (dragging) release();
@@ -214,6 +260,7 @@ export function Scene(props: SceneProps) {
       ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       raycaster.setFromCamera(ndc, camera);
       const hits = raycaster.intersectObjects(scene.children, true).filter((h) => h.object.userData.hit && isShown(h.object));
+      pickedFace = hits.find((h) => h.object.userData.face)?.object.userData.face as Surface | undefined;
       if (!hits.length) return null;
       const solid = hits.find((h) => !h.object.userData.area);
       const limit = solid ? solid.distance : Infinity;
@@ -228,12 +275,23 @@ export function Scene(props: SceneProps) {
       return (solid ?? hits[0]).object.userData.hit as HitTarget;
     };
 
+    // trackpad pinch (ctrl+wheel) on desktop
+    const onWheel = (e: WheelEvent) => {
+      if (!onStage()) return;
+      e.preventDefault();
+      if (e.ctrlKey && e.deltaY < 0) {
+        pick(e as unknown as PointerEvent);
+        pinchRef.current(pickedFace);
+      }
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
     el.addEventListener("pointerdown", onDown);
     el.addEventListener("pointermove", onMove);
     el.addEventListener("pointerup", onUp);
     el.addEventListener("pointercancel", onCancel);
     el.addEventListener("lostpointercapture", onCancel);
     return () => {
+      el.removeEventListener("wheel", onWheel);
       el.removeEventListener("pointerdown", onDown);
       el.removeEventListener("pointermove", onMove);
       el.removeEventListener("pointerup", onUp);
@@ -329,7 +387,7 @@ export function Scene(props: SceneProps) {
         </group>
       </group>
       <group ref={cardRoot}>
-        <Card card={pm.card} assets={assets} anim={anim} />
+        <Card card={pm.card} assets={assets} anim={anim} pages={pages} />
       </group>
       <group ref={shadowRef}>
         <ContactShadows opacity={0.32} scale={22} blur={2.6} far={9} resolution={256} color="#6b5a48" />

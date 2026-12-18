@@ -31,12 +31,16 @@ export function StaticFallback({ card, reason, background }: { card: ViewerCard;
         )}
         {!reason && (
           <div className="flex w-full flex-col items-center gap-6">
-            <Figure src={s.envelope_front} alt="The envelope" rotate={-2} />
-            <Figure src={s.card_front} alt="Card front" rotate={2} narrow />
-            <div className="flex w-full flex-col gap-3 sm:flex-row">
-              <Figure src={s.card_inside_left} alt="Inside left" rotate={-1} />
-              <Figure src={s.card_inside_right} alt="Inside right" rotate={1} />
-            </div>
+            {s.envelope_front && <Figure src={s.envelope_front} alt="The envelope" rotate={-2} />}
+            {s.card_front && <Figure src={s.card_front} alt="Card front" rotate={2} narrow />}
+            {s.card_inside_left && s.card_inside_right ? (
+              <div className="flex w-full flex-col gap-3 sm:flex-row">
+                <Figure src={s.card_inside_left} alt="Inside left" rotate={-1} />
+                <Figure src={s.card_inside_right} alt="Inside right" rotate={1} />
+              </div>
+            ) : (
+              s.card_back && <Figure src={s.card_back} alt="Card back" rotate={-1} narrow />
+            )}
           </div>
         )}
         {reason && (

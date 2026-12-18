@@ -14,12 +14,17 @@ interface Props {
   onCloseEnvelope: () => void;
   onPeel: () => void;
   hasSeal?: boolean;
+  /** 2 = flat card (flips), 4 = folded */
+  pages?: 2 | 4;
+  /** open the facing page in reading mode */
+  onRead: () => void;
 }
 
 const HINTS: Partial<Record<CardState, { kind: HintKind; text: string }>> = {
   SEALED: { kind: "open", text: "Tap to open" },
   FLAP_OPEN: { kind: "takeOut", text: "Tap the card" },
-  CARD_CLOSED: { kind: "openCard", text: "Tap to open" },
+  CARD_CLOSED: { kind: "read", text: "Tap the card to read it" },
+  CARD_OPEN: { kind: "read", text: "Tap a page to read it" },
 };
 
 export function Overlay(p: Props) {
@@ -51,7 +56,7 @@ export function Overlay(p: Props) {
 
       {/* bottom action bar (thumb reach) */}
       <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-3 px-4"
+        className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-wrap items-center justify-center gap-2.5 px-3"
         style={{ paddingBottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
       >
         {state === "SEALED" && (
@@ -79,8 +84,15 @@ export function Overlay(p: Props) {
             <Btn className="ghost small" onClick={p.onPutBack}>
               Put it back
             </Btn>
+            <Btn className="butter grid size-12 place-items-center !p-0 text-xl" onClick={p.onRead} aria-label="Read the card up close" title="Read it up close">
+              <span aria-hidden>🔍</span>
+            </Btn>
             <Btn className={state === "CARD_CLOSED" ? "pink" : "lilac"} onClick={p.onToggleCard}>
-              {state === "CARD_CLOSED" ? (
+              {p.pages === 2 ? (
+                <>
+                  Flip <span aria-hidden>🔄</span>
+                </>
+              ) : state === "CARD_CLOSED" ? (
                 <>
                   Open card <span aria-hidden>🎉</span>
                 </>

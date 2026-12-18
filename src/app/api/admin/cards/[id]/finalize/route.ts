@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/apiAuth";
-import { requiredObjects } from "@/lib/cards";
+import { cardPagesOf, requiredObjects } from "@/lib/cards";
 import { getCardById, listFolder, updateCard } from "@/lib/store";
 import { env } from "@/lib/env";
 
@@ -12,7 +12,7 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   if (!card) return NextResponse.json({ error: "Card not found" }, { status: 404 });
 
   const present = new Map((await listFolder(id)).map((f) => [f.name, f.size]));
-  const need = requiredObjects();
+  const need = requiredObjects(cardPagesOf(card));
   if (card.audio_path) need.push(card.audio_path.split("/").pop()!);
   const missing = need.filter((n) => !present.has(n));
   if (missing.length) {

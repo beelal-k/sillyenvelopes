@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { useFrame } from "@react-three/fiber";
-import type { CardSpec } from "@/lib/templates";
+import type { CardPages, CardSpec, Surface } from "@/lib/templates";
 import type { LoadedAssets } from "./loadAssets";
 import type { Anim } from "./anim";
 import { backFacingPlane } from "./geometry";
@@ -13,10 +13,12 @@ const PAPER = { roughness: 0.85, metalness: 0 };
 const GAP = 0.01;
 
 /**
- * Folded card, centred at the origin. Base panel is static; the cover is hinged
+ * Folded card (4 faces), centred at the origin. Base panel is static; the cover is hinged
  * on the spine (left edge) and swings toward the viewer to open.
+ * A 2-face card is a single flat sheet: front and back.
+ * Every face mesh carries userData.face so taps know which page to show in reading mode.
  */
-export function Card({ card, assets, anim }: { card: CardSpec; assets: LoadedAssets; anim: Anim }) {
+export function Card({ card, assets, anim, pages = 4 }: { card: CardSpec; assets: LoadedAssets; anim: Anim; pages?: CardPages }) {
   const cw = card.width;
   const ch = card.height;
   const coverRef = useRef<THREE.Group>(null);
@@ -62,17 +64,28 @@ export function Card({ card, assets, anim }: { card: CardSpec; assets: LoadedAss
     if (shiftRef.current) shiftRef.current.position.x = (e * cw) / 2;
   });
 
-  const tag = { hit: "card" };
+  const tag = (face: Surface) => ({ hit: "card", face });
+  if (pages === 2) {
+    return (
+      <group>
+        <mesh geometry={geos.front} material={mats.front} position-z={0.002} userData={tag("card_front")} />
+        <mesh geometry={geos.back} material={mats.back} position-z={-0.002} userData={tag("card_back")} />
+        <mesh geometry={geos.edgeV} material={mats.edge} position={[-cw / 2, 0, 0]} rotation-y={Math.PI / 2} scale-x={0.4} userData={tag("card_front")} />
+        <mesh geometry={geos.edgeV} material={mats.edge} position={[cw / 2, 0, 0]} rotation-y={Math.PI / 2} scale-x={0.4} userData={tag("card_front")} />
+        <mesh geometry={geos.hit} material={mats.hit} userData={{ hit: "card", area: true }} />
+      </group>
+    );
+  }
   return (
     <group ref={shiftRef}>
       {/* base panel */}
-      <mesh geometry={geos.front} material={mats.insideRight} position-z={-GAP / 2 + 0.001} userData={tag} />
-      <mesh geometry={geos.back} material={mats.back} position-z={-GAP / 2 - 0.001} userData={tag} />
-      <mesh geometry={geos.edgeV} material={mats.edge} position={[-cw / 2, 0, 0]} rotation-y={Math.PI / 2} userData={tag} />
+      <mesh geometry={geos.front} material={mats.insideRight} position-z={-GAP / 2 + 0.001} userData={tag("card_inside_right")} />
+      <mesh geometry={geos.back} material={mats.back} position-z={-GAP / 2 - 0.001} userData={tag("card_back")} />
+      <mesh geometry={geos.edgeV} material={mats.edge} position={[-cw / 2, 0, 0]} rotation-y={Math.PI / 2} userData={tag("card_front")} />
       {/* cover, hinged on the spine */}
       <group ref={coverRef} position={[-cw / 2, 0, GAP / 2]}>
-        <mesh geometry={geos.front} material={mats.front} position={[cw / 2, 0, 0.001]} userData={tag} />
-        <mesh geometry={geos.back} material={mats.insideLeft} position={[cw / 2, 0, -0.001]} userData={tag} />
+        <mesh geometry={geos.front} material={mats.front} position={[cw / 2, 0, 0.001]} userData={tag("card_front")} />
+        <mesh geometry={geos.back} material={mats.insideLeft} position={[cw / 2, 0, -0.001]} userData={tag("card_inside_left")} />
       </group>
       <mesh geometry={geos.hit} material={mats.hit} userData={{ hit: "card", area: true }} />
     </group>

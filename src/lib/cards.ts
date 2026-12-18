@@ -1,5 +1,5 @@
 import "server-only";
-import { ENVELOPES, SURFACES, isEnvelopeStyle, type Surface } from "./templates";
+import { DEFAULT_CARD_PAGES, ENVELOPES, isCardPages, isEnvelopeStyle, surfacesFor, type CardPages, type Surface } from "./templates";
 import { publicUrl, type AssetMap, type CardRow } from "./store";
 import type { ViewerCard } from "@/components/viewer/types";
 import { normalizeSeal } from "./seal";
@@ -16,22 +16,25 @@ export function objectName(surface: Surface, variant: "2048" | "1024") {
 }
 
 /** Every object a finished card must have (audio is optional). */
-export function requiredObjects(): string[] {
+export function requiredObjects(pages: CardPages = DEFAULT_CARD_PAGES): string[] {
   const out: string[] = ["og.jpg"];
-  for (const s of SURFACES) for (const v of VARIANTS) out.push(objectName(s, v));
+  for (const s of surfacesFor(pages)) for (const v of VARIANTS) out.push(objectName(s, v));
   return out;
 }
 
-export function buildAssetMap(cardId: string): AssetMap {
+export const cardPagesOf = (row: { card_pages?: unknown }): CardPages => (isCardPages(row.card_pages) ? row.card_pages : DEFAULT_CARD_PAGES);
+
+export function buildAssetMap(cardId: string, pages: CardPages = DEFAULT_CARD_PAGES): AssetMap {
   const a: AssetMap = { og: `${cardId}/og.jpg` };
-  for (const s of SURFACES) a[s] = { "2048": `${cardId}/${objectName(s, "2048")}`, "1024": `${cardId}/${objectName(s, "1024")}` };
+  for (const s of surfacesFor(pages)) a[s] = { "2048": `${cardId}/${objectName(s, "2048")}`, "1024": `${cardId}/${objectName(s, "1024")}` };
   return a;
 }
 
 export function toViewerCard(row: CardRow): ViewerCard | null {
   if (!isEnvelopeStyle(row.envelope_style)) return null;
+  const pages = cardPagesOf(row);
   const surfaces = { "2048": {}, "1024": {} } as ViewerCard["surfaces"];
-  for (const s of SURFACES) {
+  for (const s of surfacesFor(pages)) {
     const a = row.assets[s];
     if (!a) return null;
     surfaces["2048"][s] = publicUrl(a["2048"]);
@@ -41,6 +44,7 @@ export function toViewerCard(row: CardRow): ViewerCard | null {
     title: row.title || "",
     style: row.envelope_style,
     surfaces,
+    pages,
     audioUrl: row.audio_path ? publicUrl(row.audio_path) : null,
     audioVolume: row.audio_volume ?? 0.7,
     seal: normalizeSeal(row.seal),

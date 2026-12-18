@@ -32,6 +32,22 @@
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-6px); }
 }
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes page-pop {
+  0% { opacity: 0; transform: scale(0.55) rotate(-5deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0); }
+}
+@keyframes page-in-right {
+  0% { opacity: 0; transform: translateX(45%) rotate(5deg); }
+  100% { opacity: 1; transform: translateX(0) rotate(0); }
+}
+@keyframes page-in-left {
+  0% { opacity: 0; transform: translateX(-45%) rotate(-5deg); }
+  100% { opacity: 1; transform: translateX(0) rotate(0); }
+}
 @keyframes pop-in {
   0% { opacity: 0; transform: scale(0.6) rotate(-6deg); }
   100% { opacity: 1; transform: scale(1) rotate(0); }
@@ -93,6 +109,7 @@ html, body {
 .btn-sticker.mint { background: var(--color-mint); }
 .btn-sticker.lilac { background: var(--color-lilac); }
 .btn-sticker.pink { background: var(--color-bubblegum); }
+.btn-sticker.butter { background: var(--color-butter); }
 .btn-sticker.small { padding: 0.4rem 0.9rem; font-size: 0.9rem; box-shadow: 0 3px 0 0 var(--color-ink); }
 
 .icon-btn {
