@@ -1,0 +1,448 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  ENVELOPES,
+  SURFACES,
+  SURFACE_LABELS,
+  guessSurface,
+  surfacePx,
+  templateFileName,
+  type EnvelopeStyleId,
+  type Surface,
+} from "@/lib/templates";
+import { DEFAULT_BG } from "@/lib/config";
+import { StylePicker } from "./StylePicker";
+import { UploadSlot, type SlotState } from "./UploadSlot";
+import { getEncoder } from "./encoder";
+import { putWithRetry, runLimited } from "./upload";
+import { ViewerLazy } from "@/components/viewer/ViewerLazy";
+import type { ViewerCard } from "@/components/viewer/types";
+import { Confetti, type ConfettiHandle } from "@/components/ui/Confetti";
+import { FlyingEnvelope } from "@/components/ui/FlyingEnvelope";
+
+const emptySlots = () => Object.fromEntries(SURFACES.map((s) => [s, { status: "empty" }])) as Record<Surface, SlotState>;
+const MAX_AUDIO = 15 * 1024 * 1024;
+
+type Phase = { kind: "editing" } | { kind: "uploading"; frac: number; label: string } | { kind: "done"; url: string } | { kind: "failed"; error: string };
+
+function audioType(f: File): { type: string; ext: "mp3" | "m4a" } | null {
+  const n = f.name.toLowerCase();
+  if (f.type === "audio/mpeg" || n.endsWith(".mp3")) return { type: "audio/mpeg", ext: "mp3" };
+  if (/audio\/(mp4|x-m4a|aac|m4a)/.test(f.type) || n.endsWith(".m4a") || n.endsWith(".aac") || n.endsWith(".mp4")) return { type: "audio/mp4", ext: "m4a" };
+  return null;
+}
+
+export function NewCardForm() {
+  const [title, setTitle] = useState("");
+  const [style, setStyle] = useState<EnvelopeStyleId>("A7-pointed-flap");
+  const [slots, setSlots] = useState<Record<Surface, SlotState>>(emptySlots);
+  const [audio, setAudio] = useState<{ file: File; url: string; type: string; ext: "mp3" | "m4a" } | null>(null);
+  const [audioErr, setAudioErr] = useState<string | null>(null);
+  const [volume, setVolume] = useState(0.7);
+  const [bulkMsg, setBulkMsg] = useState<string | null>(null);
+  const [bulkOver, setBulkOver] = useState(false);
+  const [phase, setPhase] = useState<Phase>({ kind: "editing" });
+  const [preview, setPreview] = useState<ViewerCard | null>(null);
+  const [copied, setCopied] = useState(false);
+  const tokens = useRef<Record<string, number>>({});
+  const styleRef = useRef(style);
+  const confetti = useRef<ConfettiHandle>(null);
+  const bulkInput = useRef<HTMLInputElement>(null);
+
+  const spec = ENVELOPES[style];
+
+  const process = useCallback(async (surface: Surface, file: File, st: EnvelopeStyleId) => {
+    const tok = (tokens.current[surface] = (tokens.current[surface] ?? 0) + 1);
+    setSlots((s) => {
+      if (s[surface].previewUrl && s[surface].file !== file) URL.revokeObjectURL(s[surface].previewUrl!);
+      return {
+        ...s,
+        [surface]: { file, previewUrl: s[surface].file === file ? s[surface].previewUrl : URL.createObjectURL(file), status: "processing" },
+      };
+    });
+    const res = await getEncoder().encode({
+      buffer: await file.arrayBuffer(),
+      expected: surfacePx(st, surface),
+      label: SURFACE_LABELS[surface],
+      og: surface === "envelope_front" ? { bg: DEFAULT_BG[0] } : undefined,
+    });
+    if (tokens.current[surface] !== tok || styleRef.current !== st) return; // superseded
+    setSlots((s) => ({
+      ...s,
+      [surface]: res.ok
+        ? {
+            ...s[surface],
+            status: res.status,
+            message: res.notice ?? `Lossless ✓ (${(res.full.byteLength / 1024 / 1024).toFixed(1)} MB, ${(res.ms / 1000).toFixed(1)}s)`,
+            warning: res.warning,
+            full: new Blob([res.full], { type: "image/webp" }),
+            half: new Blob([res.half], { type: "image/webp" }),
+            og: res.og ? new Blob([res.og], { type: "image/jpeg" }) : undefined,
+          }
+        : { ...s[surface], status: "error", message: res.error, full: undefined, half: undefined, og: undefined },
+    }));
+  }, []);
+
+  // changing style changes the required sizes → re-check everything
+  const changeStyle = (st: EnvelopeStyleId) => {
+    styleRef.current = st;
+    setStyle(st);
+    for (const s of SURFACES) {
+      const f = slots[s].file;
+      if (f) process(s, f, st);
+    }
+  };
+
+  const clear = (s: Surface) => {
+    tokens.current[s] = (tokens.current[s] ?? 0) + 1;
+    setSlots((all) => {
+      if (all[s].previewUrl) URL.revokeObjectURL(all[s].previewUrl!);
+      return { ...all, [s]: { status: "empty" } };
+    });
+  };
+
+  const bulk = (files: FileList | File[]) => {
+    const list = Array.from(files);
+    const matched: string[] = [];
+    const skipped: string[] = [];
+    for (const f of list) {
+      if (audioType(f)) {
+        pickAudio(f);
+        matched.push(`${f.name} → music`);
+        continue;
+      }
+      const s = guessSurface(f.name);
+      if (s) {
+        process(s, f, style);
+        matched.push(`${f.name} → ${SURFACE_LABELS[s]}`);
+      } else skipped.push(f.name);
+    }
+    setBulkMsg(
+      `Matched ${matched.length} file${matched.length === 1 ? "" : "s"}.` +
+        (skipped.length ? ` Couldn't tell where these go: ${skipped.join(", ")}. Drop them on a slot instead.` : ""),
+    );
+  };
+
+  const pickAudio = (f: File) => {
+    setAudioErr(null);
+    const t = audioType(f);
+    if (!t) return setAudioErr("Music must be an mp3 or m4a/AAC file.");
+    if (f.size > MAX_AUDIO) return setAudioErr(`That's ${(f.size / 1024 / 1024).toFixed(1)} MB. Max is 15 MB.`);
+    setAudio((a) => {
+      if (a) URL.revokeObjectURL(a.url);
+      return { file: f, url: URL.createObjectURL(f), ...t };
+    });
+  };
+
+  const readyCount = SURFACES.filter((s) => slots[s].status === "valid" || slots[s].status === "resized").length;
+  const processing = SURFACES.some((s) => slots[s].status === "processing");
+  const allReady = readyCount === SURFACES.length && !processing;
+
+  const previewCard = useMemo<ViewerCard | null>(() => {
+    if (!allReady) return null;
+    const full = {} as Record<Surface, string>;
+    const half = {} as Record<Surface, string>;
+    for (const s of SURFACES) {
+      full[s] = URL.createObjectURL(slots[s].full!);
+      half[s] = URL.createObjectURL(slots[s].half!);
+    }
+    return { title, style, surfaces: { "2048": full, "1024": half }, fixedTier: true, audioUrl: audio?.url ?? null, audioFormat: audio?.ext, audioVolume: volume };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allReady, slots, style, audio]);
+  useEffect(
+    () => () => {
+      if (!previewCard) return;
+      for (const t of ["2048", "1024"] as const) for (const s of SURFACES) URL.revokeObjectURL(previewCard.surfaces[t][s]);
+    },
+    [previewCard],
+  );
+
+  const submit = async () => {
+    if (!allReady) return;
+    setPhase({ kind: "uploading", frac: 0, label: "Licking the envelope…" });
+    try {
+      const blobs: Record<string, { blob: Blob; type: string }> = { og: { blob: slots.envelope_front.og!, type: "image/jpeg" } };
+      for (const s of SURFACES) {
+        blobs[`${s}@2048`] = { blob: slots[s].full!, type: "image/webp" };
+        blobs[`${s}@1024`] = { blob: slots[s].half!, type: "image/webp" };
+      }
+      if (audio) blobs.audio = { blob: audio.file, type: audio.type };
+
+      const files = Object.entries(blobs)
+        .filter(([k]) => k !== "audio")
+        .map(([k, v]) => (k === "og" ? { variant: "og", contentType: v.type, bytes: v.blob.size } : { surface: k.split("@")[0], variant: k.split("@")[1], contentType: v.type, bytes: v.blob.size }));
+      const res = await fetch("/api/admin/cards", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title, envelopeStyle: style, files, audio: audio ? { contentType: audio.type, bytes: audio.file.size } : undefined, audioVolume: volume }),
+      });
+      const created = await res.json();
+      if (!res.ok) throw new Error(created.error ?? "Couldn't create the card");
+
+      const total = Object.values(blobs).reduce((n, b) => n + b.blob.size, 0);
+      const done: Record<string, number> = {};
+      const tick = () => {
+        const sent = Object.values(done).reduce((a, b) => a + b, 0);
+        setPhase({ kind: "uploading", frac: sent / total, label: `Posting ${Math.round((sent / total) * 100)}%…` });
+      };
+      await runLimited(created.uploads as { key: string; url: string }[], 3, async (u) => {
+        const b = blobs[u.key];
+        await putWithRetry(u.url, b.blob, b.type, (f) => {
+          done[u.key] = f * b.blob.size;
+          tick();
+        });
+      });
+
+      setPhase({ kind: "uploading", frac: 1, label: "Stamping it…" });
+      const fin = await fetch(`/api/admin/cards/${created.id}/finalize`, { method: "POST" });
+      const finJson = await fin.json();
+      if (!fin.ok) throw new Error(finJson.error ?? "Couldn't finish the card");
+      setPhase({ kind: "done", url: finJson.url });
+      setTimeout(() => confetti.current?.burst({ count: 120 }), 150);
+    } catch (e) {
+      setPhase({ kind: "failed", error: e instanceof Error ? e.message : String(e) });
+    }
+  };
+
+  // ---------------------------------------------------------------- render
+  if (phase.kind === "done") {
+    return (
+      <div className="relative">
+        <Confetti ref={confetti} />
+        <div className="card-paper animate-pop-in mx-auto flex max-w-xl flex-col items-center gap-5 px-6 py-10 text-center">
+          <FlyingEnvelope size={130} />
+          <h2 className="font-display text-4xl font-bold">
+            It&apos;s in the <span className="squiggle-underline">post!</span>
+          </h2>
+          <p className="font-hand text-2xl text-ink-soft">Here&apos;s your link. Send it to someone lovely.</p>
+          <div className="flex w-full items-center gap-2 rounded-2xl border-[2.5px] border-ink bg-white p-2">
+            <input readOnly value={phase.url} className="min-w-0 flex-1 bg-transparent px-2 font-mono text-sm outline-none" onFocus={(e) => e.target.select()} aria-label="Card link" />
+            <button
+              className="btn-sticker small mint"
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(phase.url);
+                } catch {
+                  window.prompt("Copy this link:", phase.url);
+                }
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1600);
+              }}
+            >
+              {copied ? "Copied ✓" : "Copy"}
+            </button>
+          </div>
+          <div className="flex flex-wrap justify-center gap-3">
+            <a className="btn-sticker tomato" href={phase.url} target="_blank" rel="noreferrer">
+              Open it ↗
+            </a>
+            <Link className="btn-sticker ghost" href="/admin">
+              Back to my envelopes
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const busy = phase.kind === "uploading";
+
+  return (
+    <div className="flex flex-col gap-10 pb-28">
+      <Section n={1} title="Give it a name" hint="optional · shows in link previews">
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          maxLength={120}
+          disabled={busy}
+          placeholder="You've got mail ✉️"
+          className="w-full max-w-lg rounded-2xl border-[2.5px] border-ink bg-white px-4 py-3 text-lg outline-none focus:shadow-[0_0_0_4px_#ffd166]"
+        />
+      </Section>
+
+      <Section n={2} title="Pick an envelope" hint="this also picks the card size">
+        <StylePicker value={style} onChange={changeStyle} disabled={busy} />
+      </Section>
+
+      <Section
+        n={3}
+        title="Add your artwork"
+        hint={`${readyCount} / ${SURFACES.length} ready`}
+        extra={
+          <a className="btn-sticker ghost small" href="/templates/envelope-templates.zip" download>
+            ⬇ Templates
+          </a>
+        }
+      >
+        <div
+          className={`dashed-drop mb-5 flex flex-col items-center gap-2 rounded-3xl px-4 py-6 text-center transition-colors ${bulkOver ? "bg-butter/60" : "bg-white/40"}`}
+          onDragOver={(e) => {
+            e.preventDefault();
+            setBulkOver(true);
+          }}
+          onDragLeave={() => setBulkOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setBulkOver(false);
+            if (!busy && e.dataTransfer.files?.length) bulk(e.dataTransfer.files);
+          }}
+        >
+          <span className="text-3xl">🧺</span>
+          <p className="font-display font-bold">Drop all files at once</p>
+          <p className="text-sm text-ink-soft">
+            We match them by name, e.g. <code>1_envelope_front.png</code> → Envelope front.
+          </p>
+          <button type="button" className="btn-sticker small" disabled={busy} onClick={() => bulkInput.current?.click()}>
+            Choose files…
+          </button>
+          <input
+            ref={bulkInput}
+            type="file"
+            multiple
+            hidden
+            accept=".png,.webp,.jpg,.jpeg,.mp3,.m4a,.aac,image/*,audio/*"
+            onChange={(e) => {
+              if (e.target.files?.length) bulk(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          {bulkMsg && <p className="animate-pop-in text-sm font-semibold">{bulkMsg}</p>}
+        </div>
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          {SURFACES.map((s, i) => (
+            <UploadSlot
+              key={s}
+              index={i}
+              surface={s}
+              label={SURFACE_LABELS[s]}
+              px={surfacePx(style, s)}
+              templateUrl={`/templates/${style}/${templateFileName(s)}`}
+              state={slots[s]}
+              disabled={busy}
+              onFile={(f) => process(s, f, style)}
+              onClear={() => clear(s)}
+            />
+          ))}
+        </div>
+      </Section>
+
+      <Section n={4} title="Add a little music" hint="optional · mp3 or m4a, up to 15 MB">
+        <div className="card-paper flex max-w-xl flex-col gap-3 p-4">
+          {audio ? (
+            <>
+              <div className="flex items-center gap-3">
+                <span className="animate-wiggle text-3xl">🎶</span>
+                <span className="min-w-0 flex-1 truncate font-semibold">{audio.file.name}</span>
+                <button
+                  type="button"
+                  className="btn-sticker ghost small"
+                  disabled={busy}
+                  onClick={() => {
+                    URL.revokeObjectURL(audio.url);
+                    setAudio(null);
+                  }}
+                >
+                  remove
+                </button>
+              </div>
+              <audio controls src={audio.url} className="w-full" />
+              <label className="flex items-center gap-3 text-sm">
+                <span className="font-hand text-xl">starting volume</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.05}
+                  value={volume}
+                  onChange={(e) => setVolume(Number(e.target.value))}
+                  className="wiggly flex-1"
+                  style={{ ["--fill" as string]: `${Math.round(volume * 100)}%` }}
+                />
+                <span className="w-10 text-right">{Math.round(volume * 100)}%</span>
+              </label>
+            </>
+          ) : (
+            <label className="flex cursor-pointer flex-col items-center gap-2 py-4 text-center">
+              <span className="text-4xl">📻</span>
+              <span className="font-display font-bold">Choose a song</span>
+              <span className="text-xs text-ink-soft">It starts softly when the envelope is opened, and loops.</span>
+              <input type="file" hidden accept=".mp3,.m4a,.aac,audio/mpeg,audio/mp4,audio/x-m4a,audio/aac" onChange={(e) => e.target.files?.[0] && pickAudio(e.target.files[0])} disabled={busy} />
+            </label>
+          )}
+          {audioErr && (
+            <p role="alert" className="text-sm font-semibold text-tomato">
+              {audioErr}
+            </p>
+          )}
+        </div>
+      </Section>
+
+      <Section n={5} title="Peek & post" hint="look at it in 3D before you send it">
+        <div className="flex flex-wrap items-center gap-3">
+          <button type="button" className="btn-sticker lilac" disabled={!previewCard || busy} onClick={() => setPreview(previewCard)}>
+            👀 Preview in 3D
+          </button>
+          <button type="button" className="btn-sticker tomato" disabled={!allReady || busy} onClick={submit}>
+            {busy ? "Posting…" : "Create card ✉️"}
+          </button>
+          {!allReady && <span className="font-hand text-xl text-ink-soft">{processing ? "still squishing pixels…" : `${SURFACES.length - readyCount} more to go!`}</span>}
+        </div>
+        {phase.kind === "failed" && (
+          <p role="alert" className="mt-3 max-w-xl rounded-xl border-2 border-tomato bg-tomato/10 px-3 py-2 text-sm font-semibold">
+            The pigeon dropped it: {phase.error}. Your files are still here, so just try again.
+          </p>
+        )}
+      </Section>
+
+      {busy && (
+        <div className="fixed inset-x-0 bottom-0 z-40 border-t-[2.5px] border-ink bg-cream px-4 py-4" role="status" aria-live="polite">
+          <div className="mx-auto flex max-w-3xl items-center gap-4">
+            <FlyingEnvelope size={56} />
+            <div className="flex-1">
+              <p className="font-display font-bold">{phase.label}</p>
+              <div className="mt-1 h-4 overflow-hidden rounded-full border-2 border-ink bg-white">
+                <div
+                  className="h-full transition-[width] duration-300"
+                  style={{
+                    width: `${Math.max(3, phase.frac * 100)}%`,
+                    backgroundImage: "repeating-linear-gradient(-45deg, #ff9fc8 0 10px, #ffd166 10px 20px)",
+                    backgroundSize: "40px 100%",
+                    animation: "marching 0.8s linear infinite",
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {preview && (
+        <div className="fixed inset-0 z-50" role="dialog" aria-label="3D preview">
+          <ViewerLazy card={preview} />
+          <button className="btn-sticker ghost small fixed left-4 top-4 z-[60]" onClick={() => setPreview(null)}>
+            ✕ Close preview
+          </button>
+        </div>
+      )}
+      <p className="sr-only">{spec.name}</p>
+    </div>
+  );
+}
+
+function Section({ n, title, hint, extra, children }: { n: number; title: string; hint?: string; extra?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="flex h-10 w-10 shrink-0 -rotate-6 items-center justify-center rounded-full border-[2.5px] border-ink bg-bubblegum font-display text-lg font-bold shadow-[0_3px_0_0_#3a2c27]">
+          {n}
+        </span>
+        <h2 className="font-display text-2xl font-bold">{title}</h2>
+        {hint && <span className="font-hand text-xl text-ink-soft">{hint}</span>}
+        {extra && <span className="ml-auto">{extra}</span>}
+      </div>
+      {children}
+    </section>
+  );
+}

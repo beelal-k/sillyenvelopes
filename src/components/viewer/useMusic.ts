@@ -12,7 +12,7 @@ function readVolume(fallback: number) {
   return fallback;
 }
 
-export function useMusic(url: string | null | undefined, initialVolume = 0.7) {
+export function useMusic(url: string | null | undefined, initialVolume = 0.7, formatHint?: string) {
   const howlRef = useRef<Howl | null>(null);
   const [ready, setReady] = useState(!url);
   const [failed, setFailed] = useState(false);
@@ -27,7 +27,7 @@ export function useMusic(url: string | null | undefined, initialVolume = 0.7) {
     const v = readVolume(initialVolume);
     volRef.current = v;
     setVolumeState(v);
-    const ext = url.split("?")[0].split(".").pop()?.toLowerCase();
+    const ext = formatHint ?? (url.startsWith("blob:") ? undefined : url.split("?")[0].split(".").pop()?.toLowerCase());
     const howl = new Howl({
       src: [url],
       format: ext === "m4a" ? ["m4a", "mp4", "aac"] : ext ? [ext] : undefined,
@@ -58,7 +58,7 @@ export function useMusic(url: string | null | undefined, initialVolume = 0.7) {
       howl.unload();
       howlRef.current = null;
     };
-  }, [url, initialVolume]);
+  }, [url, initialVolume, formatHint]);
 
   /** Start (called from the "open" tap, which is the unlocking user gesture). */
   const start = useCallback(() => {

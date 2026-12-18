@@ -7,6 +7,8 @@ export interface ViewerCard {
   /** surface → URL, per tier */
   surfaces: Record<"2048" | "1024", Record<Surface, string>>;
   audioUrl?: string | null;
+  /** needed when audioUrl has no file extension (e.g. blob: URLs) */
+  audioFormat?: "mp3" | "m4a";
   audioVolume?: number;
   /** when true, ignore tier logic (e.g. local template previews) */
   fixedTier?: boolean;

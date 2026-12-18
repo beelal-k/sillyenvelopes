@@ -67,7 +67,7 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
   const reducedMotion = usePrefersReducedMotion();
   const confetti = useRef<ConfettiHandle>(null);
   const anim = useMemo(() => createAnim(), []);
-  const music = useMusic(card.audioUrl, card.audioVolume ?? 0.7);
+  const music = useMusic(card.audioUrl, card.audioVolume ?? 0.7, card.audioFormat);
 
   const machine = useCardMachine({
     anim,
