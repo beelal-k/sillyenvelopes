@@ -164,18 +164,18 @@ function lining(e: EnvelopeSpec) {
   const cut = pocketCutout(e)
     .map((p, i) => `${i ? "L" : "M"}${p.x.toFixed(1)},${(fh + p.y).toFixed(1)}`)
     .join(" ");
+  // One continuous design: it shows on the open flap (above the hinge) and
+  // carries on down the pocket wall (seen through the opening). Faint guides only.
   return svgDoc(
     w,
     h,
-    `<rect width="${w}" height="${h}" fill="url(#never)"/>
-    <path d="${pathToSvg(flipped)}" fill="${bg}" stroke="${ink}" stroke-width="6"/>
-    <rect x="0" y="${fh}" width="${w}" height="${h - fh}" fill="${bg}"/>
+    `<rect width="${w}" height="${h}" fill="${bg}"/>
     ${grid(w, h, ink)}
-    <path d="${cut} Z" fill="none" stroke="${ink}" stroke-width="5" stroke-dasharray="18 12"/>
-    <line x1="0" y1="${fh}" x2="${w}" y2="${fh}" stroke="${ink}" stroke-width="8" stroke-dasharray="30 16"/>
-    <text x="${w / 2}" y="${fh - 24}" font-family="${FONT}" font-size="34" fill="${ink}" text-anchor="middle">▼ HINGE ▼</text>
-    ${title(w, fh * 0.55, "LINING · FLAP INSIDE", "seen when the flap is open (points up)", ink, Math.round(Math.min(80, fh * 0.12)))}
-    ${title(w, fh + (h - fh) * 0.5, "LINING · POCKET WALL", `${sizeTag(w, h)} · dashed = peek-through opening`, ink, Math.round(Math.min(80, (h - fh) * 0.1)))}`,
+    <path d="${pathToSvg(flipped)}" fill="none" stroke="${ink}" stroke-opacity="0.45" stroke-width="4" stroke-dasharray="6 14" stroke-linecap="round"/>
+    <path d="${cut} Z" fill="none" stroke="${ink}" stroke-opacity="0.45" stroke-width="4" stroke-dasharray="6 14" stroke-linecap="round"/>
+    <line x1="0" y1="${fh}" x2="${w}" y2="${fh}" stroke="${ink}" stroke-opacity="0.3" stroke-width="3" stroke-dasharray="2 12" stroke-linecap="round"/>
+    <text x="${w - 30}" y="${fh - 16}" font-family="${FONT}" font-size="26" fill="${ink}" fill-opacity="0.6" text-anchor="end">hinge</text>
+    ${title(w, fh * 0.6, "LINING", `${sizeTag(w, h)} · one design, fill it all · dotted lines are only guides`, ink, 110)}`,
   );
 }
 
