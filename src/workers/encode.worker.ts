@@ -75,8 +75,54 @@ async function makeOg(img: ImageData, bg: string): Promise<ArrayBuffer> {
   return blob.arrayBuffer();
 }
 
-self.onmessage = async (e: MessageEvent<EncodeRequest>) => {
-  const { id, buffer, expected, label, og } = e.data;
+/** Background pictures: lossy WebP, long edge ≤ 2560, plus the average colour. */
+export interface BgRequest {
+  id: number;
+  kind: "bg";
+  buffer: ArrayBuffer;
+}
+export type BgResponse =
+  | { id: number; ok: true; webp: ArrayBuffer; color: string; w: number; h: number; ms: number }
+  | { id: number; ok: false; error: string };
+
+const BG_MAX = 2560;
+
+async function encodeBg({ id, buffer }: BgRequest): Promise<BgResponse> {
+  const t0 = performance.now();
+  const fmt = sniff(buffer);
+  if (!fmt) throw new Error("Please use a PNG, WebP or JPEG picture.");
+  let img: ImageData = fmt === "png" ? await decodePng(buffer) : fmt === "webp" ? await decodeWebp(buffer) : await decodeJpeg(buffer);
+  const s = Math.min(1, BG_MAX / Math.max(img.width, img.height));
+  if (s < 1) {
+    img = await resize(img, { width: Math.round(img.width * s), height: Math.round(img.height * s), method: "lanczos3", fitMethod: "stretch", premultiply: true, linearRGB: true });
+  }
+  // average colour from a tiny copy (shown while the picture loads)
+  const tiny = await resize(img, { width: 16, height: 16, method: "triangle", fitMethod: "stretch", premultiply: true, linearRGB: false });
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < tiny.data.length; i += 4) {
+    r += tiny.data[i];
+    g += tiny.data[i + 1];
+    b += tiny.data[i + 2];
+  }
+  const n = tiny.data.length / 4;
+  const hex = (v: number) => Math.round(v / n).toString(16).padStart(2, "0");
+  const webp = await encodeWebp(img, { quality: 82, method: 4 });
+  return { id, ok: true, webp, color: `#${hex(r)}${hex(g)}${hex(b)}`, w: img.width, h: img.height, ms: Math.round(performance.now() - t0) };
+}
+
+self.onmessage = async (e: MessageEvent<EncodeRequest | BgRequest>) => {
+  if ("kind" in e.data && e.data.kind === "bg") {
+    const req = e.data;
+    try {
+      const res = await encodeBg(req);
+      (self as unknown as DedicatedWorkerGlobalScope).postMessage(res, res.ok ? [res.webp] : []);
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      (self as unknown as DedicatedWorkerGlobalScope).postMessage({ id: req.id, ok: false, error } satisfies BgResponse);
+    }
+    return;
+  }
+  const { id, buffer, expected, label, og } = e.data as EncodeRequest;
   const t0 = performance.now();
   try {
     const fmt = sniff(buffer);

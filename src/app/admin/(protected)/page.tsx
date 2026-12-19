@@ -1,5 +1,8 @@
 import Link from "next/link";
-import { listCards, publicUrl } from "@/lib/store";
+import { listCards, listPresets, publicUrl } from "@/lib/store";
+import { toViewerBackground } from "@/lib/cards";
+import { backgroundCss } from "@/lib/background";
+import { PresetTile } from "@/components/admin/PresetTile";
 import { ENVELOPES, isEnvelopeStyle } from "@/lib/templates";
 import { env } from "@/lib/env";
 import { CardTile } from "@/components/admin/CardTile";
@@ -8,7 +11,7 @@ import { FlyingEnvelope } from "@/components/ui/FlyingEnvelope";
 export const metadata = { title: "Your envelopes · Silly Envelopes" };
 
 export default async function AdminHome() {
-  const cards = await listCards();
+  const [cards, presets] = await Promise.all([listCards(), listPresets()]);
   return (
     <div className="flex flex-col gap-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -22,6 +25,29 @@ export default async function AdminHome() {
           ＋ New card
         </Link>
       </div>
+
+      {presets.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-baseline gap-3">
+            <h2 className="font-display text-2xl font-bold">⭐ Presets</h2>
+            <span className="font-hand text-xl text-ink-soft">saved designs: tap one to make a new link from it</span>
+          </div>
+          <ul className="-mx-2 flex snap-x gap-5 overflow-x-auto px-2 pb-4 pt-2">
+            {presets.map((p, i) => (
+              <PresetTile
+                key={p.id}
+                index={i}
+                id={p.id}
+                name={p.name}
+                styleName={isEnvelopeStyle(p.envelope_style) ? ENVELOPES[p.envelope_style].name : p.envelope_style}
+                thumb={p.assets.envelope_front ? publicUrl(p.assets.envelope_front["1024"]) : null}
+                bg={backgroundCss(toViewerBackground(p))}
+                hasAudio={!!p.audio_path}
+              />
+            ))}
+          </ul>
+        </section>
+      )}
 
       {cards.length === 0 ? (
         <div className="card-paper flex flex-col items-center gap-4 px-6 py-14 text-center">
@@ -53,6 +79,7 @@ export default async function AdminHome() {
               thumb={c.assets.envelope_front ? publicUrl(c.assets.envelope_front["1024"]) : null}
               link={`${env.siteUrl}/c/${c.slug}`}
               hasAudio={!!c.audio_path}
+              bg={backgroundCss(toViewerBackground(c))}
             />
           ))}
         </ul>

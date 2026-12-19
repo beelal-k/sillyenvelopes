@@ -62,15 +62,23 @@ on your computer. That's for development only; Vercel needs R2.
    | `NEXT_PUBLIC_SITE_URL` | your site URL, e.g. `https://sillyenvelopes.vercel.app` |
 4. Deploy.
 
-Bucket layout: `{cardId}/…` card files, `meta/{cardId}.json` card record, `slugs/{slug}.json` link → card.
-Card records are readable by anyone who knows the card id; they hold only the title, style and file names.
+Bucket layout: `{cardId}/…` card files, `meta/{cardId}.json` card record, `slugs/{slug}.json` link → card,
+`presets/{presetId}/…` preset files, `preset-meta/{presetId}.json` preset record.
+Records are readable by anyone who knows the id; they hold only the title, style, song name and file names.
 
 ## Making a card (for the artist)
 
 1. `/admin` → **Download templates** (one folder per envelope style, plus `templates.json`).
 2. Paint over the template PNGs and keep the exact pixel sizes. Export PNG.
-3. **New card** → pick the envelope style and **2 faces** (flat card) or **4 faces** (folded) → drop all the PNGs at once (matched by file name) → wax seal (design, letter, colour) → optional song → **Create card**.
+3. **New card** → pick the envelope style and **2 faces** (flat card) or **4 faces** (folded) → drop all the PNGs at once (matched by file name) → wax seal (design, letter, colour) → optional background (colours or a picture) → optional song → **Create card**.
 4. Copy the link and send it. 💌
+
+- **Edit** a card from its tile: change anything (background, song, seal, title, even artwork). The link stays the same.
+  Changes go live only once every new file has uploaded, and replaced files get new names (public files are cached for a year).
+- **⭐ Save as preset** copies a card's whole design. **Use it** on a preset (or **⧉ New link from this** on a card) opens
+  the form already filled in: swap the song, seal or anything else and you get a new link. Deleting a preset never
+  breaks cards made from it, because each card has its own copy of its files.
+- The lining is **one design**: it shows on the open flap and carries on down the pocket wall.
 
 Uploads are validated against the template size. A file with the same aspect ratio (within 0.5%) is resized with Lanczos,
 anything else is rejected with a clear message, and JPEGs get a quality warning. Everything is stored as **lossless WebP**

@@ -1,5 +1,6 @@
 import type { CardPages, EnvelopeStyleId, Surface } from "@/lib/templates";
 import type { SealConfig } from "@/lib/seal";
+import type { ViewerBackground } from "@/lib/background";
 
 /** Everything the viewer needs to render a card. */
 export interface ViewerCard {
@@ -17,4 +18,6 @@ export interface ViewerCard {
   fixedTier?: boolean;
   /** wax seal on the flap; null/undefined = no seal */
   seal?: SealConfig | null;
+  /** page background; null/undefined = the default gradient */
+  background?: ViewerBackground | null;
 }

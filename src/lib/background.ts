@@ -47,3 +47,16 @@ export function luminance(hex: string) {
   });
   return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
 }
+
+/** CSS `background` value for a viewer background (null → default gradient). */
+export function backgroundCss(b: ViewerBackground | null | undefined): string {
+  if (b?.kind === "image") return `${b.color} url("${b.url.replace(/"/g, "%22")}") center / cover no-repeat`;
+  const [from, to] = b?.kind === "colors" ? [b.from, b.to] : DEFAULT_BG;
+  return `radial-gradient(120% 90% at 50% 20%, ${from} 0%, ${to} 100%)`;
+}
+
+/** The two colours used for the loading screen and other flat fills. */
+export function backgroundPair(b: ViewerBackground | null | undefined): [string, string] {
+  if (b?.kind === "image") return [b.color, b.color];
+  return b?.kind === "colors" ? [b.from, b.to] : [DEFAULT_BG[0], DEFAULT_BG[1]];
+}

@@ -4,7 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import { CARDS, ENVELOPES, pageSurfaces, type Surface } from "@/lib/templates";
 import { ReadingView } from "./ReadingView";
-import { DEFAULT_BG, LS_CTX_LOST } from "@/lib/config";
+import { LS_CTX_LOST } from "@/lib/config";
+import { backgroundCss, backgroundPair } from "@/lib/background";
 import type { ViewerCard } from "./types";
 import { loadAssets, type LoadedAssets } from "./loadAssets";
 import { createAnim } from "./anim";
@@ -57,7 +58,7 @@ function usePrefersReducedMotion() {
   return r;
 }
 
-export default function Viewer({ card, background = DEFAULT_BG }: { card: ViewerCard; background?: [string, string] }) {
+export default function Viewer({ card }: { card: ViewerCard }) {
   const spec = ENVELOPES[card.style];
   const [phase, setPhase] = useState<"probe" | "loading" | "ready" | "nogl" | "error">("probe");
   const [tier, setTier] = useState<Tier>("2048");
@@ -157,7 +158,9 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
     );
   }, []);
 
-  const bg = `radial-gradient(120% 90% at 50% 20%, ${background[0]} 0%, ${background[1]} 100%)`;
+  const bg = backgroundCss(card.background);
+  const background = backgroundPair(card.background);
+  const hasPicture = card.background?.kind === "image";
 
   if (phase === "nogl" || phase === "error") {
     return <StaticFallback card={card} reason={phase === "error" ? error : null} background={bg} />;
@@ -170,7 +173,7 @@ export default function Viewer({ card, background = DEFAULT_BG }: { card: Viewer
       className="fixed inset-0 overflow-hidden select-none"
       style={{ background: bg, touchAction: "none", overscrollBehavior: "none", ["--bg-a" as string]: background[0], ["--bg-b" as string]: background[1] }}
     >
-      <Doodles opacity={0.35} />
+      {!hasPicture && <Doodles opacity={0.35} />}
       {assets && (
         <div className="absolute inset-0" style={{ touchAction: "none" }}>
           <Canvas

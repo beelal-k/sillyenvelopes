@@ -11,6 +11,6 @@ const Viewer = dynamic(() => import("./Viewer"), {
   ),
 });
 
-export function ViewerLazy({ card, background }: { card: ViewerCard; background?: [string, string] }) {
-  return <Viewer card={card} background={background} />;
+export function ViewerLazy({ card }: { card: ViewerCard }) {
+  return <Viewer card={card} />;
 }

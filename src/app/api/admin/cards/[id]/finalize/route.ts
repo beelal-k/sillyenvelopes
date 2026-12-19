@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { requireAdmin } from "@/lib/apiAuth";
-import { cardPagesOf, requiredObjects } from "@/lib/cards";
-import { getCardById, listFolder, updateCard } from "@/lib/store";
+import { getCardById, listFolder, mapLimit, removeObject, updateCard } from "@/lib/store";
+import { designPaths } from "@/lib/design";
 import { env } from "@/lib/env";
 
+/** Check every file arrived, then make the card (or its pending edit) live. */
 export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   const denied = await requireAdmin();
   if (denied) return denied;
@@ -11,13 +12,19 @@ export async function POST(_req: NextRequest, ctx: { params: Promise<{ id: strin
   const card = await getCardById(id);
   if (!card) return NextResponse.json({ error: "Card not found" }, { status: 404 });
 
-  const present = new Map((await listFolder(id)).map((f) => [f.name, f.size]));
-  const need = requiredObjects(cardPagesOf(card));
-  if (card.audio_path) need.push(card.audio_path.split("/").pop()!);
-  const missing = need.filter((n) => !present.has(n));
+  const next = card.pending ?? card;
+  const present = new Set((await listFolder(id)).map((f) => `${id}/${f.name}`));
+  const need = designPaths(next);
+  const missing = need.filter((p) => !present.has(p));
   if (missing.length) {
-    return NextResponse.json({ error: `Some files didn't arrive: ${missing.join(", ")}`, missing }, { status: 409 });
+    return NextResponse.json({ error: `Some files didn't arrive: ${missing.map((p) => p.slice(id.length + 1)).join(", ")}`, missing }, { status: 409 });
   }
-  await updateCard(id, { status: "ready" });
+  if (card.pending) await updateCard(id, { ...card.pending, pending: null, status: "ready" });
+  else await updateCard(id, { status: "ready" });
+
+  // tidy up files the card no longer uses (replaced artwork, old song, old background)
+  const used = new Set(need);
+  await mapLimit([...present].filter((p) => !used.has(p)), 6, (p) => removeObject(p)).catch(() => {});
+
   return NextResponse.json({ slug: card.slug, url: `${env.siteUrl}/c/${card.slug}` });
 }

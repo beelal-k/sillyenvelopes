@@ -6,7 +6,9 @@ import type { Px, Surface } from "@/lib/templates";
 export interface SlotState {
   file?: File;
   previewUrl?: string;
-  status: "empty" | "processing" | "valid" | "resized" | "error";
+  status: "empty" | "processing" | "valid" | "resized" | "error" | "kept";
+  /** artwork reused from the original design (status "kept") */
+  remote?: { full: string; half: string };
   message?: string;
   warning?: string;
   full?: Blob;
@@ -25,11 +27,13 @@ interface Props {
   disabled?: boolean;
   onFile: (f: File) => void;
   onClear: () => void;
+  /** text for the clear link (e.g. "use original" when there's artwork to go back to) */
+  clearLabel?: string;
 }
 
 const ACCEPT = ".png,.webp,.jpg,.jpeg,image/png,image/webp,image/jpeg";
 
-export function UploadSlot({ label, px, templateUrl, state, index, disabled, onFile, onClear }: Props) {
+export function UploadSlot({ label, px, templateUrl, state, index, disabled, onFile, onClear, clearLabel = "remove" }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const tone = ["#ffe7ea", "#e3f6f7", "#fff4cc", "#efe8fb", "#e2f4e7"][index % 5];
@@ -39,6 +43,8 @@ export function UploadSlot({ label, px, templateUrl, state, index, disabled, onF
       <span className="rounded-full border-2 border-ink bg-mint px-2 text-xs font-bold">✓ lovely</span>
     ) : state.status === "resized" ? (
       <span className="rounded-full border-2 border-ink bg-butter px-2 text-xs font-bold">⚠ resized</span>
+    ) : state.status === "kept" ? (
+      <span className="rounded-full border-2 border-ink bg-sky px-2 text-xs font-bold">♻ kept</span>
     ) : state.status === "error" ? (
       <span className="rounded-full border-2 border-ink bg-tomato px-2 text-xs font-bold text-white">✗ oops</span>
     ) : state.status === "processing" ? (
@@ -92,7 +98,7 @@ export function UploadSlot({ label, px, templateUrl, state, index, disabled, onF
           {badge}
         </div>
         <span className="text-[11px] text-ink-soft">
-          needs {px.w} × {px.h} px · PNG best
+          {state.status === "kept" ? "drop a new file to replace it" : `needs ${px.w} × ${px.h} px · PNG best`}
         </span>
         {state.message && (
           <p className={`text-xs ${state.status === "error" ? "font-semibold text-tomato" : "text-ink-soft"}`} role={state.status === "error" ? "alert" : undefined}>
@@ -102,7 +108,7 @@ export function UploadSlot({ label, px, templateUrl, state, index, disabled, onF
         {state.warning && <p className="text-xs font-semibold text-[#b07a00]">{state.warning}</p>}
         {state.file && !disabled && (
           <button type="button" onClick={onClear} className="self-start text-xs underline decoration-wavy underline-offset-2 hover:text-tomato">
-            remove
+            {clearLabel}
           </button>
         )}
       </div>

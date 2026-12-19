@@ -1,14 +1,17 @@
 "use client";
 
-import type { EncodeRequest, EncodeResponse } from "@/workers/encode.worker";
+import type { BgRequest, BgResponse, EncodeRequest, EncodeResponse } from "@/workers/encode.worker";
 
-type Pending = { resolve: (r: EncodeResponse) => void; worker: Worker };
+type Req = Omit<EncodeRequest, "id"> | Omit<BgRequest, "id">;
+type Res = EncodeResponse | BgResponse;
+
+type Pending = { resolve: (r: Res) => void; worker: Worker };
 
 /** Small pool of encode workers (2 keeps memory sane with 2048px images). */
 class EncoderPool {
   private workers: Worker[] = [];
   private busy = new Set<Worker>();
-  private queue: { req: Omit<EncodeRequest, "id">; resolve: (r: EncodeResponse) => void }[] = [];
+  private queue: { req: Req; resolve: (r: Res) => void }[] = [];
   private pending = new Map<number, Pending>();
   private nextId = 1;
 
@@ -16,7 +19,7 @@ class EncoderPool {
 
   private spawn() {
     const w = new Worker(new URL("../../workers/encode.worker.ts", import.meta.url), { type: "module" });
-    w.onmessage = (e: MessageEvent<EncodeResponse>) => {
+    w.onmessage = (e: MessageEvent<Res>) => {
       const p = this.pending.get(e.data.id);
       if (!p) return;
       this.pending.delete(e.data.id);
@@ -49,15 +52,23 @@ class EncoderPool {
       const id = this.nextId++;
       this.busy.add(w);
       this.pending.set(id, { resolve: job.resolve, worker: w });
-      w.postMessage({ ...job.req, id } satisfies EncodeRequest, [job.req.buffer]);
+      w.postMessage({ ...job.req, id }, [job.req.buffer]);
     }
   }
 
-  encode(req: Omit<EncodeRequest, "id">): Promise<EncodeResponse> {
+  private run(req: Req): Promise<Res> {
     return new Promise((resolve) => {
       this.queue.push({ req, resolve });
       this.pump();
     });
+  }
+
+  encode(req: Omit<EncodeRequest, "id">) {
+    return this.run(req) as Promise<EncodeResponse>;
+  }
+
+  encodeBackground(buffer: ArrayBuffer) {
+    return this.run({ kind: "bg", buffer }) as Promise<BgResponse>;
   }
 }
 

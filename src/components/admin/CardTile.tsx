@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 interface Props {
@@ -13,6 +14,8 @@ interface Props {
   thumb: string | null;
   link: string;
   hasAudio: boolean;
+  /** CSS background of the card's page, shown behind the thumbnail */
+  bg: string;
 }
 
 export function CardTile(p: Props) {
@@ -21,6 +24,29 @@ export function CardTile(p: Props) {
   const [confirm, setConfirm] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [naming, setNaming] = useState(false);
+  const [presetName, setPresetName] = useState(p.title);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const savePreset = async () => {
+    setSaving(true);
+    setErr(null);
+    const res = await fetch("/api/admin/presets", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ cardId: p.id, name: presetName }),
+    });
+    setSaving(false);
+    if (!res.ok) {
+      setErr((await res.json().catch(() => ({}))).error ?? "Couldn't save the preset");
+      return;
+    }
+    setNaming(false);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2200);
+    router.refresh();
+  };
   const tilt = [-1.5, 1, -0.5, 1.5][p.index % 4];
 
   const copy = async () => {
@@ -47,7 +73,7 @@ export function CardTile(p: Props) {
 
   return (
     <li className="card-paper group relative flex flex-col overflow-hidden transition-transform hover:-translate-y-1" style={{ transform: `rotate(${tilt}deg)` }}>
-      <div className="relative aspect-[1.4] overflow-hidden border-b-[2.5px] border-ink bg-paper">
+      <div className="relative aspect-[1.4] overflow-hidden border-b-[2.5px] border-ink bg-paper" style={{ background: p.bg }}>
         {p.thumb ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={p.thumb} alt="" loading="lazy" className="h-full w-full object-contain p-4 transition-transform duration-500 group-hover:scale-105 group-hover:-rotate-2" />
@@ -74,9 +100,20 @@ export function CardTile(p: Props) {
             <a className="btn-sticker small ghost" href={p.link} target="_blank" rel="noreferrer">
               Preview ↗
             </a>
-            <button className="btn-sticker small ghost ml-auto" onClick={() => setConfirm(true)} aria-label={`Delete ${p.title}`}>
-              🗑
-            </button>
+            <Link className="btn-sticker small ghost" href={`/admin/cards/${p.id}/edit`}>
+              ✏️ Edit
+            </Link>
+            <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-1 border-t-2 border-dashed border-ink/20 pt-2 text-sm font-semibold">
+              <button className="underline decoration-wavy decoration-ink/30 underline-offset-4 hover:decoration-ink" onClick={() => setNaming(true)}>
+                {saved ? "⭐ Saved as a preset!" : "⭐ Save as preset"}
+              </button>
+              <Link className="underline decoration-wavy decoration-ink/30 underline-offset-4 hover:decoration-ink" href={`/admin/new?from=card:${p.id}`}>
+                ⧉ New link from this
+              </Link>
+              <button className="ml-auto rounded-full px-1 text-base hover:scale-110" onClick={() => setConfirm(true)} aria-label={`Delete ${p.title}`} title="Delete">
+                🗑
+              </button>
+            </div>
           </div>
         ) : (
           <button className="btn-sticker small ghost self-start" onClick={() => setConfirm(true)}>
@@ -85,6 +122,37 @@ export function CardTile(p: Props) {
         )}
         {err && <p className="text-sm text-tomato">{err}</p>}
       </div>
+
+      {naming && (
+        <form
+          className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-cream/95 p-6 text-center animate-pop-in"
+          aria-label="Save as preset"
+          onSubmit={(e) => {
+            e.preventDefault();
+            savePreset();
+          }}
+        >
+          <p className="font-display text-lg font-bold">⭐ Save as a preset</p>
+          <p className="text-sm text-ink-soft">Reuse this whole design for new links, with a different song, seal or anything else.</p>
+          <input
+            autoFocus
+            value={presetName}
+            maxLength={80}
+            onChange={(e) => setPresetName(e.target.value)}
+            placeholder="Preset name"
+            aria-label="Preset name"
+            className="w-full rounded-xl border-2 border-ink bg-white px-3 py-2 outline-none focus:shadow-[0_0_0_4px_#ffd166]"
+          />
+          <div className="flex gap-2">
+            <button type="button" className="btn-sticker small ghost" onClick={() => setNaming(false)} disabled={saving}>
+              Cancel
+            </button>
+            <button type="submit" className="btn-sticker small butter" disabled={saving}>
+              {saving ? "Saving…" : "Save preset"}
+            </button>
+          </div>
+        </form>
+      )}
 
       {confirm && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-cream/95 p-6 text-center animate-pop-in" role="alertdialog" aria-label="Confirm delete">

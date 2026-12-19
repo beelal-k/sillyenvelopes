@@ -1,8 +1,16 @@
 import "server-only";
 import { DEFAULT_CARD_PAGES, ENVELOPES, isCardPages, isEnvelopeStyle, surfacesFor, type CardPages, type Surface } from "./templates";
-import { publicUrl, type AssetMap, type CardRow } from "./store";
+import { publicUrl } from "./store";
 import type { ViewerCard } from "@/components/viewer/types";
 import { normalizeSeal } from "./seal";
+import type { ViewerBackground } from "./background";
+import type { DesignFields } from "./store";
+
+export function toViewerBackground(d: Pick<DesignFields, "background">): ViewerBackground | null {
+  const b = d.background;
+  if (!b) return null;
+  return b.kind === "image" ? { kind: "image", url: publicUrl(b.path), color: b.color } : b;
+}
 
 export const VARIANTS = ["2048", "1024"] as const;
 export type Variant = (typeof VARIANTS)[number] | "og" | "audio";
@@ -11,26 +19,13 @@ export const AUDIO_TYPES: Record<string, string> = { "audio/mpeg": "mp3", "audio
 export const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 export const MAX_IMAGE_BYTES = 50 * 1024 * 1024;
 
-export function objectName(surface: Surface, variant: "2048" | "1024") {
-  return `${surface}@${variant}.webp`;
-}
-
-/** Every object a finished card must have (audio is optional). */
-export function requiredObjects(pages: CardPages = DEFAULT_CARD_PAGES): string[] {
-  const out: string[] = ["og.jpg"];
-  for (const s of surfacesFor(pages)) for (const v of VARIANTS) out.push(objectName(s, v));
-  return out;
+export function objectName(surface: Surface, variant: "2048" | "1024", version = "") {
+  return `${surface}@${variant}${version}.webp`;
 }
 
 export const cardPagesOf = (row: { card_pages?: unknown }): CardPages => (isCardPages(row.card_pages) ? row.card_pages : DEFAULT_CARD_PAGES);
 
-export function buildAssetMap(cardId: string, pages: CardPages = DEFAULT_CARD_PAGES): AssetMap {
-  const a: AssetMap = { og: `${cardId}/og.jpg` };
-  for (const s of surfacesFor(pages)) a[s] = { "2048": `${cardId}/${objectName(s, "2048")}`, "1024": `${cardId}/${objectName(s, "1024")}` };
-  return a;
-}
-
-export function toViewerCard(row: CardRow): ViewerCard | null {
+export function toViewerCard(row: DesignFields): ViewerCard | null {
   if (!isEnvelopeStyle(row.envelope_style)) return null;
   const pages = cardPagesOf(row);
   const surfaces = { "2048": {}, "1024": {} } as ViewerCard["surfaces"];
@@ -48,6 +43,7 @@ export function toViewerCard(row: CardRow): ViewerCard | null {
     audioUrl: row.audio_path ? publicUrl(row.audio_path) : null,
     audioVolume: row.audio_volume ?? 0.7,
     seal: normalizeSeal(row.seal),
+    background: toViewerBackground(row),
   };
 }
 

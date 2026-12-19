@@ -6,25 +6,42 @@ import path from "node:path";
 import { env, hasR2, r2Endpoint, sessionKey } from "./env";
 import type { Surface } from "./templates";
 import type { SealConfig } from "./seal";
+import type { BackgroundConfig } from "./background";
 
 export const CACHE_SECONDS = 60 * 60 * 24 * 365;
 
 export type AssetMap = Partial<Record<Surface, { "2048": string; "1024": string }>> & { og?: string };
 
-export interface CardRow {
-  id: string;
-  slug: string;
+/** Everything that makes up a design: shared by cards and presets. */
+export interface DesignFields {
   title: string | null;
   envelope_style: string;
   card_size: string;
-  status: "uploading" | "ready";
   assets: AssetMap;
   audio_path: string | null;
+  /** original file name of the song, for display */
+  audio_name?: string | null;
   audio_volume: number;
   /** wax seal; missing on cards made before seals existed */
   seal?: SealConfig | null;
   /** 2 = flat card, 4 = folded (missing on older cards → 4) */
   card_pages?: 2 | 4;
+  /** page background; null/missing = the default */
+  background?: BackgroundConfig | null;
+}
+
+export interface CardRow extends DesignFields {
+  id: string;
+  slug: string;
+  status: "uploading" | "ready";
+  /** an edit whose files are still uploading; applied by finalize */
+  pending?: DesignFields | null;
+  created_at: string;
+}
+
+export interface PresetRow extends DesignFields {
+  id: string;
+  name: string;
   created_at: string;
 }
 
@@ -117,6 +134,8 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (t: T) => Promise<R
 }
 
 const metaKey = (id: string) => `meta/${id}.json`;
+const presetKey = (id: string) => `preset-meta/${id}.json`;
+export const presetFolder = (id: string) => `presets/${id}`;
 const slugKey = (slug: string) => `slugs/${slug}.json`;
 
 // ---------------------------------------------------------------------------
@@ -124,6 +143,7 @@ const slugKey = (slug: string) => `slugs/${slug}.json`;
 // ---------------------------------------------------------------------------
 const DATA_DIR = path.join(process.cwd(), ".data");
 const DB_FILE = path.join(DATA_DIR, "cards.json");
+const PRESET_FILE = path.join(DATA_DIR, "presets.json");
 export const LOCAL_STORAGE_DIR = path.join(DATA_DIR, "storage");
 
 async function readLocal(): Promise<CardRow[]> {
@@ -136,6 +156,18 @@ async function readLocal(): Promise<CardRow[]> {
 async function writeLocal(rows: CardRow[]) {
   await fs.mkdir(DATA_DIR, { recursive: true });
   await fs.writeFile(DB_FILE, JSON.stringify(rows, null, 2));
+}
+
+async function readLocalPresets(): Promise<PresetRow[]> {
+  try {
+    return JSON.parse(await fs.readFile(PRESET_FILE, "utf8"));
+  } catch {
+    return [];
+  }
+}
+async function writeLocalPresets(rows: PresetRow[]) {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.writeFile(PRESET_FILE, JSON.stringify(rows, null, 2));
 }
 
 export function localSig(objectPath: string, exp: number) {
@@ -156,8 +188,11 @@ export function safeLocalPath(objectPath: string) {
 // ---------------------------------------------------------------------------
 // Card records
 // ---------------------------------------------------------------------------
-export async function insertCard(row: Omit<CardRow, "id" | "created_at" | "status">): Promise<CardRow> {
-  const full: CardRow = { ...row, id: randomUUID(), status: "uploading", created_at: new Date().toISOString() };
+export const newId = () => randomUUID();
+export const isId = (id: string) => /^[0-9a-f-]{36}$/i.test(id);
+
+export async function insertCard(row: Omit<CardRow, "id" | "created_at" | "status"> & { id?: string }): Promise<CardRow> {
+  const full: CardRow = { ...row, id: row.id ?? randomUUID(), status: "uploading", created_at: new Date().toISOString() };
   if (hasR2()) {
     await r2PutJson(metaKey(full.id), full);
     await r2PutJson(slugKey(full.slug), { id: full.id });
@@ -182,7 +217,7 @@ export async function updateCard(id: string, patch: Partial<CardRow>) {
 }
 
 export async function getCardById(id: string): Promise<CardRow | null> {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  if (!isId(id)) return null;
   if (hasR2()) return r2GetJson<CardRow>(metaKey(id));
   return (await readLocal()).find((r) => r.id === id) ?? null;
 }
@@ -215,6 +250,37 @@ export async function deleteCardRow(id: string) {
     return;
   }
   await writeLocal((await readLocal()).filter((r) => r.id !== id));
+}
+
+// ---------------------------------------------------------------------------
+// Presets (saved designs). Files live under presets/{id}/
+// ---------------------------------------------------------------------------
+export async function insertPreset(row: PresetRow) {
+  if (hasR2()) return r2PutJson(presetKey(row.id), row);
+  const rows = await readLocalPresets();
+  rows.push(row);
+  await writeLocalPresets(rows);
+}
+
+export async function getPreset(id: string): Promise<PresetRow | null> {
+  if (!isId(id)) return null;
+  if (hasR2()) return r2GetJson<PresetRow>(presetKey(id));
+  return (await readLocalPresets()).find((r) => r.id === id) ?? null;
+}
+
+export async function listPresets(): Promise<PresetRow[]> {
+  const rows = hasR2()
+    ? (await mapLimit((await r2List("preset-meta/")).slice(0, 500), 8, (o) => r2GetJson<PresetRow>(o.key))).filter(
+        (r): r is PresetRow => !!r,
+      )
+    : await readLocalPresets();
+  return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+export async function deletePreset(id: string) {
+  await removeFolder(presetFolder(id));
+  if (hasR2()) return r2Delete(presetKey(id));
+  await writeLocalPresets((await readLocalPresets()).filter((r) => r.id !== id));
 }
 
 // ---------------------------------------------------------------------------
@@ -262,6 +328,29 @@ export async function removeFolder(folder: string) {
   }
   await fs.rm(safeLocalPath(folder), { recursive: true, force: true });
 }
+
+/** Server-side copy inside the bucket (no download/upload through us). */
+export async function copyObject(src: string, dst: string) {
+  if (src === dst) return;
+  if (hasR2()) {
+    const res = await r2(dst, {
+      method: "PUT",
+      headers: { "x-amz-copy-source": `/${env.r2Bucket}/${encKey(src)}` },
+    });
+    if (res.status === 404) throw new Error(`Can't copy ${src}: it doesn't exist`);
+    return;
+  }
+  const to = safeLocalPath(dst);
+  await fs.mkdir(path.dirname(to), { recursive: true });
+  await fs.copyFile(safeLocalPath(src), to);
+}
+
+export async function removeObject(key: string) {
+  if (hasR2()) return r2Delete(key);
+  await fs.rm(safeLocalPath(key), { force: true });
+}
+
+export { mapLimit };
 
 export function publicUrl(objectPath: string) {
   if (hasR2()) return `${env.r2PublicUrl}/${encKey(objectPath)}`;

@@ -18,6 +18,8 @@ import { DEFAULT_BG } from "@/lib/config";
 import { StylePicker } from "./StylePicker";
 import { SealPicker } from "./SealPicker";
 import { DEFAULT_SEAL, type SealConfig } from "@/lib/seal";
+import { BackgroundPicker, toViewerBg, type BgValue } from "./BackgroundPicker";
+import type { FormSource } from "./formSource";
 import { UploadSlot, type SlotState } from "./UploadSlot";
 import { getEncoder } from "./encoder";
 import { putWithRetry, runLimited } from "./upload";
@@ -26,7 +28,16 @@ import type { ViewerCard } from "@/components/viewer/types";
 import { Confetti, type ConfettiHandle } from "@/components/ui/Confetti";
 import { FlyingEnvelope } from "@/components/ui/FlyingEnvelope";
 
-const emptySlots = () => Object.fromEntries(SURFACES.map((s) => [s, { status: "empty" }])) as Record<Surface, SlotState>;
+/** Slots start "kept" from the source design when it has that surface (and the same envelope). */
+function startSlots(source: FormSource | undefined, style: EnvelopeStyleId) {
+  return Object.fromEntries(SURFACES.map((s) => [s, keptSlot(source, style, s)])) as Record<Surface, SlotState>;
+}
+function keptSlot(source: FormSource | undefined, style: EnvelopeStyleId, s: Surface): SlotState {
+  const r = source && source.style === style ? source.surfaces[s] : undefined;
+  return r ? { status: "kept", previewUrl: r.half, remote: r, message: source!.kind === "edit" ? "Current artwork" : "From the original" } : { status: "empty" };
+}
+
+type AudioState = { kind: "new"; file: File; url: string; type: string; ext: "mp3" | "m4a" } | { kind: "kept"; url: string; name: string; ext: "mp3" | "m4a" } | null;
 const MAX_AUDIO = 15 * 1024 * 1024;
 
 type Phase = { kind: "editing" } | { kind: "uploading"; frac: number; label: string } | { kind: "done"; url: string } | { kind: "failed"; error: string };
@@ -38,22 +49,24 @@ function audioType(f: File): { type: string; ext: "mp3" | "m4a" } | null {
   return null;
 }
 
-export function NewCardForm() {
-  const [title, setTitle] = useState("");
-  const [style, setStyle] = useState<EnvelopeStyleId>("A7-pointed-flap");
-  const [pages, setPages] = useState<CardPages>(4);
+export function CardForm({ source }: { source?: FormSource }) {
+  const editing = source?.kind === "edit";
+  const [title, setTitle] = useState(source?.title ?? "");
+  const [style, setStyle] = useState<EnvelopeStyleId>(source?.style ?? "A7-pointed-flap");
+  const [pages, setPages] = useState<CardPages>(source?.pages ?? 4);
   const needed = useMemo(() => surfacesFor(pages), [pages]);
-  const [slots, setSlots] = useState<Record<Surface, SlotState>>(emptySlots);
-  const [audio, setAudio] = useState<{ file: File; url: string; type: string; ext: "mp3" | "m4a" } | null>(null);
+  const [slots, setSlots] = useState<Record<Surface, SlotState>>(() => startSlots(source, source?.style ?? "A7-pointed-flap"));
+  const [audio, setAudio] = useState<AudioState>(source?.audio ? { kind: "kept", ...source.audio } : null);
   const [audioErr, setAudioErr] = useState<string | null>(null);
-  const [volume, setVolume] = useState(0.7);
+  const [volume, setVolume] = useState(source?.volume ?? 0.7);
+  const [bg, setBg] = useState<BgValue>(source?.background ?? null);
   const [bulkMsg, setBulkMsg] = useState<string | null>(null);
   const [bulkOver, setBulkOver] = useState(false);
   const [phase, setPhase] = useState<Phase>({ kind: "editing" });
   const [preview, setPreview] = useState<ViewerCard | null>(null);
   const [copied, setCopied] = useState(false);
-  const [seal, setSeal] = useState<SealConfig | null>(DEFAULT_SEAL);
-  const [sealDraft, setSealDraft] = useState<SealConfig>(DEFAULT_SEAL);
+  const [seal, setSeal] = useState<SealConfig | null>(source ? source.seal : DEFAULT_SEAL);
+  const [sealDraft, setSealDraft] = useState<SealConfig>(source?.seal ?? DEFAULT_SEAL);
   const tokens = useRef<Record<string, number>>({});
   const styleRef = useRef(style);
   const confetti = useRef<ConfettiHandle>(null);
@@ -64,7 +77,7 @@ export function NewCardForm() {
   const process = useCallback(async (surface: Surface, file: File, st: EnvelopeStyleId) => {
     const tok = (tokens.current[surface] = (tokens.current[surface] ?? 0) + 1);
     setSlots((s) => {
-      if (s[surface].previewUrl && s[surface].file !== file) URL.revokeObjectURL(s[surface].previewUrl!);
+      if (s[surface].file && s[surface].file !== file) URL.revokeObjectURL(s[surface].previewUrl!);
       return {
         ...s,
         [surface]: { file, previewUrl: s[surface].file === file ? s[surface].previewUrl : URL.createObjectURL(file), status: "processing" },
@@ -101,13 +114,20 @@ export function NewCardForm() {
       const f = slots[s].file;
       if (f) process(s, f, st);
     }
+    // artwork from the original only fits its own envelope
+    setSlots((all) => {
+      const next = { ...all };
+      for (const s of SURFACES) if (!all[s].file) next[s] = keptSlot(source, st, s);
+      return next;
+    });
   };
 
+  /** remove a new upload: back to the original artwork if there is one, else empty */
   const clear = (s: Surface) => {
     tokens.current[s] = (tokens.current[s] ?? 0) + 1;
     setSlots((all) => {
-      if (all[s].previewUrl) URL.revokeObjectURL(all[s].previewUrl!);
-      return { ...all, [s]: { status: "empty" } };
+      if (all[s].file) URL.revokeObjectURL(all[s].previewUrl!);
+      return { ...all, [s]: keptSlot(source, style, s) };
     });
   };
 
@@ -145,12 +165,13 @@ export function NewCardForm() {
     if (!t) return setAudioErr("Music must be an mp3 or m4a/AAC file.");
     if (f.size > MAX_AUDIO) return setAudioErr(`That's ${(f.size / 1024 / 1024).toFixed(1)} MB. Max is 15 MB.`);
     setAudio((a) => {
-      if (a) URL.revokeObjectURL(a.url);
-      return { file: f, url: URL.createObjectURL(f), ...t };
+      if (a?.kind === "new") URL.revokeObjectURL(a.url);
+      return { kind: "new", file: f, url: URL.createObjectURL(f), ...t };
     });
   };
 
-  const readyCount = needed.filter((s) => slots[s].status === "valid" || slots[s].status === "resized").length;
+  const isReady = (s: Surface) => slots[s].status === "valid" || slots[s].status === "resized" || slots[s].status === "kept";
+  const readyCount = needed.filter(isReady).length;
   const processing = needed.some((s) => slots[s].status === "processing");
   const allReady = readyCount === needed.length && !processing;
 
@@ -159,8 +180,9 @@ export function NewCardForm() {
     const full: Partial<Record<Surface, string>> = {};
     const half: Partial<Record<Surface, string>> = {};
     for (const s of needed) {
-      full[s] = URL.createObjectURL(slots[s].full!);
-      half[s] = URL.createObjectURL(slots[s].half!);
+      const r = slots[s].status === "kept" ? slots[s].remote : undefined;
+      full[s] = r ? r.full : URL.createObjectURL(slots[s].full!);
+      half[s] = r ? r.half : URL.createObjectURL(slots[s].half!);
     }
     return { title, style, pages, surfaces: { "2048": full, "1024": half }, fixedTier: true, audioUrl: audio?.url ?? null, audioFormat: audio?.ext, audioVolume: volume };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -168,7 +190,7 @@ export function NewCardForm() {
   useEffect(
     () => () => {
       if (!previewCard) return;
-      for (const t of ["2048", "1024"] as const) for (const u of Object.values(previewCard.surfaces[t])) if (u) URL.revokeObjectURL(u);
+      for (const t of ["2048", "1024"] as const) for (const u of Object.values(previewCard.surfaces[t])) if (u?.startsWith("blob:")) URL.revokeObjectURL(u);
     },
     [previewCard],
   );
@@ -177,25 +199,41 @@ export function NewCardForm() {
     if (!allReady) return;
     setPhase({ kind: "uploading", frac: 0, label: "Licking the envelope…" });
     try {
-      const blobs: Record<string, { blob: Blob; type: string }> = { og: { blob: slots.envelope_front.og!, type: "image/jpeg" } };
+      const keep = needed.filter((s) => slots[s].status === "kept");
+      const blobs: Record<string, { blob: Blob; type: string }> = {};
+      if (!keep.includes("envelope_front")) blobs.og = { blob: slots.envelope_front.og!, type: "image/jpeg" };
       for (const s of needed) {
+        if (keep.includes(s)) continue;
         blobs[`${s}@2048`] = { blob: slots[s].full!, type: "image/webp" };
         blobs[`${s}@1024`] = { blob: slots[s].half!, type: "image/webp" };
       }
-      if (audio) blobs.audio = { blob: audio.file, type: audio.type };
+      if (audio?.kind === "new") blobs.audio = { blob: audio.file, type: audio.type };
+      if (bg?.kind === "image" && bg.blob) blobs.background = { blob: bg.blob, type: "image/webp" };
 
       const files = Object.entries(blobs)
-        .filter(([k]) => k !== "audio")
+        .filter(([k]) => k !== "audio" && k !== "background")
         .map(([k, v]) => (k === "og" ? { variant: "og", contentType: v.type, bytes: v.blob.size } : { surface: k.split("@")[0], variant: k.split("@")[1], contentType: v.type, bytes: v.blob.size }));
-      const res = await fetch("/api/admin/cards", {
-        method: "POST",
+      const body = {
+        title,
+        envelopeStyle: style,
+        pages,
+        seal,
+        audioVolume: volume,
+        files,
+        keep,
+        audio: audio?.kind === "kept" ? { keep: true } : audio ? { contentType: audio.type, bytes: audio.file.size, name: audio.file.name } : null,
+        background: bg?.kind === "image" ? (bg.blob ? { kind: "image", bytes: bg.blob.size, color: bg.color } : { kind: "image", keep: true }) : bg,
+        source: source && !editing ? { kind: source.kind, id: source.id } : undefined,
+      };
+      const res = await fetch(editing ? `/api/admin/cards/${source.id}` : "/api/admin/cards", {
+        method: editing ? "PATCH" : "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title, envelopeStyle: style, files, audio: audio ? { contentType: audio.type, bytes: audio.file.size } : undefined, audioVolume: volume, seal, pages }),
+        body: JSON.stringify(body),
       });
       const created = await res.json();
-      if (!res.ok) throw new Error(created.error ?? "Couldn't create the card");
+      if (!res.ok) throw new Error(created.error ?? (editing ? "Couldn't save the changes" : "Couldn't create the card"));
 
-      const total = Object.values(blobs).reduce((n, b) => n + b.blob.size, 0);
+      const total = Math.max(1, Object.values(blobs).reduce((n, b) => n + b.blob.size, 0));
       const done: Record<string, number> = {};
       const tick = () => {
         const sent = Object.values(done).reduce((a, b) => a + b, 0);
@@ -228,9 +266,19 @@ export function NewCardForm() {
         <div className="card-paper animate-pop-in mx-auto flex max-w-xl flex-col items-center gap-5 px-6 py-10 text-center">
           <FlyingEnvelope size={130} />
           <h2 className="font-display text-4xl font-bold">
-            It&apos;s in the <span className="squiggle-underline">post!</span>
+            {editing ? (
+              <>
+                All <span className="squiggle-underline">freshened up!</span>
+              </>
+            ) : (
+              <>
+                It&apos;s in the <span className="squiggle-underline">post!</span>
+              </>
+            )}
           </h2>
-          <p className="font-hand text-2xl text-ink-soft">Here&apos;s your link. Send it to someone lovely.</p>
+          <p className="font-hand text-2xl text-ink-soft">
+            {editing ? "Same link as before. Anyone who opens it now sees the new version." : "Here's your link. Send it to someone lovely."}
+          </p>
           <div className="flex w-full items-center gap-2 rounded-2xl border-[2.5px] border-ink bg-white p-2">
             <input readOnly value={phase.url} className="min-w-0 flex-1 bg-transparent px-2 font-mono text-sm outline-none" onFocus={(e) => e.target.select()} aria-label="Card link" />
             <button
@@ -338,6 +386,7 @@ export function NewCardForm() {
               disabled={busy}
               onFile={(f) => process(s, f, style)}
               onClear={() => clear(s)}
+              clearLabel={keptSlot(source, style, s).status === "kept" ? "↺ use original" : "remove"}
             />
           ))}
         </div>
@@ -355,19 +404,32 @@ export function NewCardForm() {
         />
       </Section>
 
-      <Section n={5} title="Add a little music" hint="optional · mp3 or m4a, up to 15 MB">
+      <Section n={5} title="Pick a background" hint="optional · what's behind the envelope">
+        <BackgroundPicker value={bg} onChange={setBg} disabled={busy} />
+      </Section>
+
+      <Section n={6} title="Add a little music" hint="optional · mp3 or m4a, up to 15 MB">
         <div className="card-paper flex max-w-xl flex-col gap-3 p-4">
           {audio ? (
             <>
               <div className="flex items-center gap-3">
                 <span className="animate-wiggle text-3xl">🎶</span>
-                <span className="min-w-0 flex-1 truncate font-semibold">{audio.file.name}</span>
+                <span className="min-w-0 flex-1 truncate font-semibold">
+                  {audio.kind === "new" ? audio.file.name : audio.name}
+                  {audio.kind === "kept" && <span className="ml-2 rounded-full border-2 border-ink bg-mint px-2 text-xs">kept</span>}
+                </span>
+                {audio.kind === "kept" && (
+                  <label className="btn-sticker ghost small cursor-pointer">
+                    swap
+                    <input type="file" hidden accept=".mp3,.m4a,.aac,audio/mpeg,audio/mp4,audio/x-m4a,audio/aac" onChange={(e) => e.target.files?.[0] && pickAudio(e.target.files[0])} disabled={busy} />
+                  </label>
+                )}
                 <button
                   type="button"
                   className="btn-sticker ghost small"
                   disabled={busy}
                   onClick={() => {
-                    URL.revokeObjectURL(audio.url);
+                    if (audio.kind === "new") URL.revokeObjectURL(audio.url);
                     setAudio(null);
                   }}
                 >
@@ -406,13 +468,13 @@ export function NewCardForm() {
         </div>
       </Section>
 
-      <Section n={6} title="Peek & post" hint="look at it in 3D before you send it">
+      <Section n={7} title={editing ? "Peek & save" : "Peek & post"} hint="look at it in 3D before you send it">
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" className="btn-sticker lilac" disabled={!previewCard || busy} onClick={() => setPreview(previewCard && { ...previewCard, seal })}>
+          <button type="button" className="btn-sticker lilac" disabled={!previewCard || busy} onClick={() => setPreview(previewCard && { ...previewCard, seal, background: toViewerBg(bg) })}>
             👀 Preview in 3D
           </button>
           <button type="button" className="btn-sticker tomato" disabled={!allReady || busy} onClick={submit}>
-            {busy ? "Posting…" : "Create card ✉️"}
+            {busy ? (editing ? "Saving…" : "Posting…") : editing ? "Save changes ✨" : "Create card ✉️"}
           </button>
           {!allReady && <span className="font-hand text-xl text-ink-soft">{processing
                 ? "still squishing pixels…"
