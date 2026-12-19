@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Surface } from "@/lib/templates";
 import type { LoadedAssets } from "./loadAssets";
+import { PageTurn, Sparkles, planTurn, type TurnPlan } from "./PageTurn";
 
 const LABELS: Partial<Record<Surface, string>> = {
   card_front: "Front",
@@ -51,7 +52,11 @@ interface Props {
  */
 export function ReadingView({ faces, start, assets, onClose }: Props) {
   const [idx, setIdx] = useState(Math.max(0, faces.indexOf(start)));
+  /** -1/1 = simple slide (reduced motion), 0 = first open, 2 = just finished a page turn */
   const [dir, setDir] = useState(0);
+  const [turn, setTurn] = useState<{ plan: TurnPlan; n: number } | null>(null);
+  const [landed, setLanded] = useState(0);
+  const reduced = useMemo(() => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches, []);
   const [view, setViewState] = useState<View>({ z: 1, x: 0, y: 0 });
   const [swipe, setSwipe] = useState(0);
   const [live, setLive] = useState(false); // a finger is down: no transform easing
@@ -119,13 +124,17 @@ export function ReadingView({ faces, start, assets, onClose }: Props) {
   const go = useCallback(
     (d: number) => {
       const n = idx + d;
-      if (n < 0 || n >= faces.length) return;
-      setDir(d);
+      if (n < 0 || n >= faces.length || turn) return;
+      if (reduced) setDir(d);
+      else {
+        setDir(2);
+        setTurn({ plan: planTurn(faces, faces[idx], faces[n]), n });
+      }
       setIdx(n);
       setView({ z: 1, x: 0, y: 0 });
       setSwipe(0);
     },
-    [idx, faces.length, setView],
+    [idx, faces, setView, turn, reduced],
   );
 
   // keyboard
@@ -307,17 +316,36 @@ export function ReadingView({ faces, start, assets, onClose }: Props) {
         onWheel={onWheel}
         style={{ cursor: zoomed ? "grab" : "zoom-in" }}
       >
-        <div className="absolute inset-0 grid place-items-center">
+        {turn && fit.w > 0 && (
+          <PageTurn
+            plan={turn.plan}
+            w={fit.w}
+            h={fit.h}
+            page={(f) => {
+              const bmp = assets.textures[f]?.image as ImageBitmap | undefined;
+              return bmp ? <PageCanvas bitmap={bmp} width={fit.w} height={fit.h} /> : <div className="h-full w-full rounded-[3px] bg-white" />;
+            }}
+            onDone={() => {
+              setTurn(null);
+              setLanded((x) => x + 1);
+              try {
+                navigator.vibrate?.(8);
+              } catch {}
+            }}
+          />
+        )}
+        <div className="absolute inset-0 grid place-items-center" style={{ visibility: turn ? "hidden" : undefined }}>
           <div
             key={idx}
             style={{
               transform: `translate(${view.x + swipe}px, ${view.y}px) scale(${view.z}) rotate(${(swipe / 40) * (zoomed ? 0 : 1)}deg)`,
               transition: live ? "none" : "transform 0.28s cubic-bezier(.2,.8,.3,1)",
-              animation: closing ? undefined : dir > 0 ? "page-in-right 0.38s cubic-bezier(.2,.8,.3,1.2)" : dir < 0 ? "page-in-left 0.38s cubic-bezier(.2,.8,.3,1.2)" : "page-pop 0.42s cubic-bezier(.2,.8,.3,1.25)",
+              animation: closing || dir === 2 ? undefined : dir > 0 ? "page-in-right 0.38s cubic-bezier(.2,.8,.3,1.2)" : dir < 0 ? "page-in-left 0.38s cubic-bezier(.2,.8,.3,1.2)" : "page-pop 0.42s cubic-bezier(.2,.8,.3,1.25)",
             }}
           >
             {bitmap && fit.w > 0 && <PageCanvas bitmap={bitmap} width={fit.w} height={fit.h} />}
           </div>
+          {landed > 0 && !zoomed && <Sparkles key={`sparkle-${landed}`} seed={landed} w={fit.w} h={fit.h} />}
         </div>
       </div>
 

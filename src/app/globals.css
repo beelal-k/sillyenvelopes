@@ -188,3 +188,9 @@ input[type="range"].wiggly::-moz-range-thumb {
     transition-duration: 0.001ms !important;
   }
 }
+
+@keyframes sparkle-fly {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.2) rotate(0deg); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.1) rotate(160deg); }
+}
